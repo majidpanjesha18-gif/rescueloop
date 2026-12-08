@@ -47,7 +47,7 @@ export function reconcileExpiredState(
   const expirationTraces: AgentTraceEvent[] = [];
 
   const updatedMissions = state.missions.map((m) => {
-    if (["proposed", "approved"].includes(m.status)) {
+    if (["proposed", "approved", "pickup_confirmed"].includes(m.status)) {
       const dlMs = new Date(m.pickupDeadline).getTime();
       if (!Number.isNaN(dlMs) && dlMs <= nowMs) {
         const res = transitionMissionState(
@@ -58,7 +58,7 @@ export function reconcileExpiredState(
         );
         if (res.success && res.updatedMission) {
           changed = true;
-          if (m.status === "approved") {
+          if (m.status === "approved" || m.status === "pickup_confirmed") {
             releasedMealsByRecipient.set(
               m.recipientId,
               (releasedMealsByRecipient.get(m.recipientId) || 0) + m.mealQuantity

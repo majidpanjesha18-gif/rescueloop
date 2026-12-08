@@ -262,15 +262,15 @@ export const GeminiExplainRequestSchema = z.object({
   listing: z.object({
     id: z.string().min(1).max(120),
     title: z.string().min(1).max(160),
-    category: z.string().min(1).max(60),
+    category: FoodCategoryEnum,
     quantity: z.number().int().positive().max(100000),
-    storageRequirement: z.string().min(1).max(40),
-    safeCollectionDeadline: z.string().min(1).max(64),
+    storageRequirement: StorageRequirementEnum,
+    safeCollectionDeadline: z.string().datetime({ message: "Must be a valid ISO datetime" }),
   }),
   matchedRecipient: z.object({
     id: z.string().min(1).max(120),
     name: z.string().min(1).max(160),
-    type: z.string().min(1).max(60),
+    type: RecipientTypeEnum,
     distanceKm: z.number().nonnegative().max(1000),
     capacityMeals: z.number().int().positive().max(100000),
     collectionWindow: z.object({

@@ -31,7 +31,13 @@ export function computeAnalytics(state: AppState, simulatedNow: Date = new Date(
     })
     .reduce((sum, l) => sum + l.quantity, 0);
 
-  const totalEstimatedSurplusMeals = listings.reduce((sum, l) => sum + l.quantity, 0);
+  const totalEstimatedSurplusMeals = listings
+    .filter((l) => {
+      if (l.status !== "available") return false;
+      const dl = new Date(l.safeCollectionDeadline).getTime();
+      return !Number.isNaN(dl) && dl > nowMs;
+    })
+    .reduce((sum, l) => sum + l.quantity, 0);
 
   // 2. Meals currently at risk (available listings expiring within 12 hours)
   const twelveHoursFromNow = nowMs + 12 * 60 * 60 * 1000;

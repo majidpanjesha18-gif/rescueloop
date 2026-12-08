@@ -63,14 +63,10 @@ export async function callGeminiStructured<T>(
   let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutHandle = setTimeout(
-        () => reject(new Error(`Gemini API request timed out after ${timeoutMs}ms`)),
-        timeoutMs
-      );
-    });
+    const controller = new AbortController();
+    timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
 
-    const result = await Promise.race([model.generateContent(prompt), timeoutPromise]);
+    const result = await model.generateContent(prompt, { signal: controller.signal });
     const rawText = result.response.text();
     const cleaned = stripJsonCodeFences(rawText);
     const parsedJson: unknown = JSON.parse(cleaned);
