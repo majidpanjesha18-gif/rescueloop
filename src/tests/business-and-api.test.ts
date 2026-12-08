@@ -14,15 +14,18 @@ import {
   approveRescuePlanWithResult,
   confirmMissionDelivery,
   confirmMissionPickup,
+  reconcileExpiredState,
   recoverFromRecipientRejection,
   runRescueAgent,
 } from "../lib/agent/engine";
 import { computeAnalytics } from "../lib/analytics/calculator";
 import { getInitialDemoState } from "../lib/persistence/demo-data";
+import { loadAppState } from "../lib/persistence/storage";
 import { sanitizePromptText, checkRateLimit } from "../lib/server/security";
 import { POST as explainPost } from "../app/api/gemini/explain/route";
 import { POST as briefingPost } from "../app/api/gemini/briefing/route";
 import { GET as statusGet } from "../app/api/gemini/status/route";
+import { GET as healthGet } from "../app/api/health/route";
 import { POST as distancePost } from "../app/api/maps/distance/route";
 
 function makeBaseListing(overrides: Partial<FoodListing> = {}): FoodListing {
@@ -429,5 +432,158 @@ describe("API Route Validation, Fallback & Security Tests", () => {
     expect(json.source).toBe("haversine");
     expect(json.distanceKm).toBeGreaterThan(1);
     expect(json.distanceKm).toBeLessThan(5);
+  });
+
+  it("GET /api/health returns healthy operational status without exposing secrets", async () => {
+    const res = await healthGet();
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.status).toBe("ok");
+    expect(typeof json.services.geminiConfigured).toBe("boolean");
+    expect(typeof json.services.mapsConfigured).toBe("boolean");
+  });
+
+  it("rejects oversized (>64KB) JSON bodies with 413 Payload Too Large", async () => {
+    const hugeTitle = "A".repeat(70_000);
+    const hugeReq = new NextRequest("http://localhost:3000/api/gemini/explain", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "10.0.0.99" },
+      body: JSON.stringify({ listing: { title: hugeTitle } }),
+    });
+    const res = await explainPost(hugeReq);
+    expect(res.status).toBe(413);
+  });
+});
+
+describe("Batch Capacity Projection, Expiration & Storage Sanitization Tests", () => {
+  it("distributes batch proposals across recipients instead of over-allocating one partner past capacity", () => {
+    const now = new Date("2026-10-23T11:00:00.000Z");
+    const state = getInitialDemoState();
+    state.missions = [];
+    state.proposedPlans = [];
+
+    const l1 = makeBaseListing({
+      id: "batch_l1",
+      category: "bakery",
+      quantity: 60,
+      storageRequirement: "ambient",
+      safeCollectionDeadline: "2026-10-23T17:00:00.000Z",
+    });
+    const l2 = makeBaseListing({
+      id: "batch_l2",
+      category: "bakery",
+      quantity: 60,
+      storageRequirement: "ambient",
+      safeCollectionDeadline: "2026-10-23T17:30:00.000Z",
+    });
+
+    const r1 = makeBaseRecipient({
+      id: "batch_r1",
+      name: "Primary Shelter",
+      capacityMeals: 80,
+      distanceKm: 1.5,
+      recordedReliabilityScore: 0.99,
+    });
+    const r2 = makeBaseRecipient({
+      id: "batch_r2",
+      name: "Secondary Pantry",
+      capacityMeals: 80,
+      distanceKm: 4.0,
+      recordedReliabilityScore: 0.9,
+    });
+
+    state.listings = [l1, l2];
+    state.recipients = [r1, r2];
+
+    const run = runRescueAgent(state, now);
+    expect(run.newPlans).toHaveLength(2);
+
+    const assignedRecipients = new Set(run.newPlans.map((p) => p.recipientId));
+    expect(assignedRecipients.size).toBe(2);
+
+    // Both plans must approve cleanly without hitting capacity conflict
+    let s = approveRescuePlan(run.updatedState, run.newPlans[0].id, "ok", now);
+    s = approveRescuePlan(s, run.newPlans[1].id, "ok", now);
+    const activeMissions = s.missions.filter((m) => m.status === "approved");
+    expect(activeMissions).toHaveLength(2);
+  });
+
+  it("reconcileExpiredState expires overdue listings/missions and releases allocated recipient capacity", () => {
+    const now = new Date("2026-10-23T18:00:00.000Z");
+    const state = getInitialDemoState();
+    const expiredListing = makeBaseListing({
+      id: "exp_l1",
+      status: "available",
+      safeCollectionDeadline: "2026-10-23T16:00:00.000Z",
+    });
+    const recipient = makeBaseRecipient({
+      id: "exp_r1",
+      capacityMeals: 100,
+      currentAllocatedMeals: 40,
+    });
+    state.listings = [expiredListing];
+    state.recipients = [recipient];
+    state.missions = [
+      {
+        id: "exp_m1",
+        listingId: "exp_l2",
+        recipientId: "exp_r1",
+        mealQuantity: 40,
+        pickupDeadline: "2026-10-23T17:00:00.000Z",
+        status: "approved",
+        matchScore: 88,
+        recoveryAttemptCount: 0,
+        history: [],
+        createdAt: "2026-10-23T10:00:00.000Z",
+        updatedAt: "2026-10-23T10:00:00.000Z",
+      },
+    ];
+
+    const reconciled = reconcileExpiredState(state, now);
+    expect(reconciled.listings[0].status).toBe("expired");
+    expect(reconciled.missions[0].status).toBe("expired");
+    expect(reconciled.recipients[0].currentAllocatedMeals).toBe(0);
+  });
+
+  it("sanitizes corrupted localStorage arrays using Zod schemas without crashing", () => {
+    const store = new Map<string, string>();
+    const originalWindow = globalThis.window;
+    const originalLocalStorage = globalThis.localStorage;
+
+    Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
+    Object.defineProperty(globalThis, "localStorage", {
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+      },
+      configurable: true,
+    });
+
+    try {
+      store.set(
+        "rescueloop_app_state_v1",
+        JSON.stringify({
+          listings: [{ id: "bad", quantity: -5 }],
+          recipients: [{ id: "bad_r", capacityMeals: -10 }],
+          missions: [{ id: "bad_m", status: "hacked_status" }],
+          salesHistory: [{ id: "bad_s", dayOfWeek: 99 }],
+          proposedPlans: [{ id: "bad_p", matchScore: 999 }],
+          traceEvents: [{ id: "bad_t", type: "UNKNOWN_EVT" }],
+          settings: { minCollectionLeadMinutes: -50 },
+        })
+      );
+
+      const loaded = loadAppState();
+      expect(loaded.listings).toHaveLength(0);
+      expect(loaded.recipients).toHaveLength(0);
+      expect(loaded.missions).toHaveLength(0);
+      expect(loaded.salesHistory).toHaveLength(0);
+      expect(loaded.proposedPlans).toHaveLength(0);
+      expect(loaded.traceEvents).toHaveLength(0);
+      expect(loaded.settings.minCollectionLeadMinutes).toBe(30);
+    } finally {
+      Object.defineProperty(globalThis, "window", { value: originalWindow, configurable: true });
+      Object.defineProperty(globalThis, "localStorage", { value: originalLocalStorage, configurable: true });
+    }
   });
 });

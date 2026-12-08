@@ -34,7 +34,7 @@ export const ListingStatusEnum = z.enum([
   "unavailable",
 ]);
 
-export const FoodListingSchema = z.object({
+const FoodListingBaseSchema = z.object({
   id: z.string().min(1).max(120),
   title: z.string().trim().min(2, "Title must be at least 2 characters").max(160),
   description: z.string().max(1000).default(""),
@@ -59,11 +59,25 @@ export const FoodListingSchema = z.object({
   updatedAt: z.string().datetime().optional(),
 });
 
-export const FoodListingInputSchema = FoodListingSchema.omit({
+export const FoodListingSchema = FoodListingBaseSchema.refine(
+  (data) => new Date(data.preparationTime).getTime() <= new Date(data.safeCollectionDeadline).getTime(),
+  {
+    message: "Preparation time cannot be later than safe collection deadline.",
+    path: ["safeCollectionDeadline"],
+  }
+);
+
+export const FoodListingInputSchema = FoodListingBaseSchema.omit({
   id: true,
   createdAt: true,
   updatedAt: true,
-});
+}).refine(
+  (data) => new Date(data.preparationTime).getTime() <= new Date(data.safeCollectionDeadline).getTime(),
+  {
+    message: "Preparation time cannot be later than safe collection deadline.",
+    path: ["safeCollectionDeadline"],
+  }
+);
 
 export const RecipientTypeEnum = z.enum([
   "shelter",
@@ -73,7 +87,7 @@ export const RecipientTypeEnum = z.enum([
   "youth_center",
 ]);
 
-export const RecipientSchema = z.object({
+const RecipientBaseSchema = z.object({
   id: z.string().min(1).max(120),
   name: z.string().trim().min(2).max(160),
   type: RecipientTypeEnum,
@@ -97,7 +111,21 @@ export const RecipientSchema = z.object({
   recordedReliabilityScore: z.number().min(0).max(1).nullable().default(null),
 });
 
-export const RecipientInputSchema = RecipientSchema.omit({ id: true });
+export const RecipientSchema = RecipientBaseSchema.refine(
+  (r) => r.capacityMeals >= r.currentAllocatedMeals,
+  {
+    message: "Intake capacity cannot be less than currently allocated meals.",
+    path: ["capacityMeals"],
+  }
+);
+
+export const RecipientInputSchema = RecipientBaseSchema.omit({ id: true }).refine(
+  (r) => r.capacityMeals >= r.currentAllocatedMeals,
+  {
+    message: "Intake capacity cannot be less than currently allocated meals.",
+    path: ["capacityMeals"],
+  }
+);
 
 export const MissionStatusEnum = z.enum([
   "proposed",
@@ -156,6 +184,78 @@ export const ApplicationSettingsSchema = z.object({
     reliability: z.number().min(0).max(1),
   }),
   minCollectionLeadMinutes: z.number().int().min(0).max(720),
+});
+
+export const HistoricalSalesRecordSchema = z.object({
+  id: z.string().min(1).max(120),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dayOfWeek: z.number().int().min(0).max(6),
+  category: FoodCategoryEnum,
+  mealsPrepared: z.number().int().nonnegative().max(1000000),
+  mealsSold: z.number().int().nonnegative().max(1000000),
+  mealsSurplus: z.number().int().nonnegative().max(1000000),
+});
+
+export const ProposedPlanSchema = z.object({
+  id: z.string().min(1).max(120),
+  listingId: z.string().min(1).max(120),
+  listingTitle: z.string().min(1).max(160),
+  recipientId: z.string().min(1).max(120),
+  recipientName: z.string().min(1).max(160),
+  mealQuantity: z.number().int().positive().max(100000),
+  deadline: z.string().datetime(),
+  matchScore: z.number().min(0).max(100),
+  factors: MatchFactorScoreSchema,
+  explanation: z.string().max(3000),
+  explanationSource: z.enum(["gemini", "deterministic"]),
+  fallbackRecipients: z
+    .array(
+      z.object({
+        recipientId: z.string().min(1).max(120),
+        recipientName: z.string().min(1).max(160),
+        score: z.number().min(0).max(100),
+        reasons: z.string().max(600),
+      })
+    )
+    .max(10),
+  status: z.enum(["pending_approval", "approved", "rejected"]),
+  createdAt: z.string().datetime(),
+});
+
+export const AgentEventTypeEnum = z.enum([
+  "RUN_STARTED",
+  "LISTINGS_ANALYZED",
+  "SURPLUS_ESTIMATED",
+  "RECIPIENTS_FILTERED",
+  "MATCHES_RANKED",
+  "PLAN_PROPOSED",
+  "PLAN_APPROVED",
+  "RECIPIENT_REJECTED",
+  "RECOVERY_STARTED",
+  "ALTERNATIVE_PROPOSED",
+  "PICKUP_CONFIRMED",
+  "DELIVERY_CONFIRMED",
+  "RUN_COMPLETED",
+  "RUN_FAILED",
+]);
+
+export const AgentTraceEventSchema = z.object({
+  id: z.string().min(1).max(120),
+  timestamp: z.string().datetime(),
+  type: AgentEventTypeEnum,
+  details: z.record(z.unknown()),
+  message: z.string().max(1000),
+});
+
+export const AgentRunSchema = z.object({
+  id: z.string().min(1).max(120),
+  timestamp: z.string().datetime(),
+  status: z.enum(["running", "completed", "failed"]),
+  listingsAnalyzed: z.number().int().nonnegative().max(100000),
+  surplusEstimated: z.number().int().nonnegative().max(1000000),
+  plansProposed: z.number().int().nonnegative().max(100000),
+  events: z.array(AgentTraceEventSchema).max(1000),
+  summary: z.string().max(500),
 });
 
 export const GeminiExplainRequestSchema = z.object({

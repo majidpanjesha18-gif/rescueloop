@@ -7,6 +7,7 @@ import { callGeminiStructured, isGeminiConfigured } from "@/lib/server/gemini";
 import {
   checkRateLimit,
   getClientIdentifier,
+  parseBoundedJsonBody,
   sanitizePromptText,
 } from "@/lib/server/security";
 
@@ -35,15 +36,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let rawBody: unknown;
-  try {
-    rawBody = await req.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Malformed JSON request body." },
-      { status: 400 }
-    );
+  const bodyParse = await parseBoundedJsonBody(req);
+  if (!bodyParse.ok) {
+    return NextResponse.json({ error: bodyParse.error }, { status: bodyParse.status });
   }
+  const rawBody = bodyParse.data;
 
   const parseResult = GeminiExplainRequestSchema.safeParse(rawBody);
   if (!parseResult.success) {

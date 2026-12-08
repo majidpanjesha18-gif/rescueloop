@@ -54,7 +54,10 @@ export default function SurplusInventoryPage() {
   const handleSaveListing = (data: ListingFormData) => {
     setActionError(null);
     if (editingListing) {
-      updateListing(editingListing.id, data);
+      const res = updateListing(editingListing.id, data);
+      if (!res.success) {
+        setActionError(res.error || "Unable to update listing.");
+      }
       setEditingListing(null);
     } else {
       const res = addListing(data);

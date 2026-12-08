@@ -32,6 +32,99 @@ function makeId(prefix: string): string {
 }
 
 /**
+ * Reconciles expired food listings, pending plans, and uncollected missions against currentSimulatedTime.
+ * Releases allocated recipient capacity for expired approved missions and logs audit events.
+ */
+export function reconcileExpiredState(
+  state: AppState,
+  currentSimulatedTime: Date = new Date()
+): AppState {
+  const nowMs = currentSimulatedTime.getTime();
+  const nowIso = currentSimulatedTime.toISOString();
+
+  let changed = false;
+  const releasedMealsByRecipient = new Map<string, number>();
+  const expirationTraces: AgentTraceEvent[] = [];
+
+  const updatedMissions = state.missions.map((m) => {
+    if (["proposed", "approved"].includes(m.status)) {
+      const dlMs = new Date(m.pickupDeadline).getTime();
+      if (!Number.isNaN(dlMs) && dlMs <= nowMs) {
+        const res = transitionMissionState(
+          m,
+          "expired",
+          "Pickup deadline elapsed before collection",
+          "system"
+        );
+        if (res.success && res.updatedMission) {
+          changed = true;
+          if (m.status === "approved") {
+            releasedMealsByRecipient.set(
+              m.recipientId,
+              (releasedMealsByRecipient.get(m.recipientId) || 0) + m.mealQuantity
+            );
+          }
+          expirationTraces.push({
+            id: makeId("evt"),
+            timestamp: nowIso,
+            type: "RUN_FAILED",
+            message: `Mission ${m.id} expired after pickup deadline passed.`,
+            details: { missionId: m.id, listingId: m.listingId, recipientId: m.recipientId },
+          });
+          return res.updatedMission;
+        }
+      }
+    }
+    return m;
+  });
+
+  const expiredListingIds = new Set<string>();
+  const updatedListings = state.listings.map((l) => {
+    if (l.status === "available") {
+      const dlMs = new Date(l.safeCollectionDeadline).getTime();
+      if (!Number.isNaN(dlMs) && dlMs <= nowMs) {
+        changed = true;
+        expiredListingIds.add(l.id);
+        return { ...l, status: "expired" as const, updatedAt: nowIso };
+      }
+    }
+    return l;
+  });
+
+  const updatedPlans = state.proposedPlans.map((p) => {
+    if (p.status === "pending_approval") {
+      const dlMs = new Date(p.deadline).getTime();
+      if (expiredListingIds.has(p.listingId) || (!Number.isNaN(dlMs) && dlMs <= nowMs)) {
+        changed = true;
+        return { ...p, status: "rejected" as const };
+      }
+    }
+    return p;
+  });
+
+  if (!changed) return state;
+
+  const updatedRecipients =
+    releasedMealsByRecipient.size > 0
+      ? state.recipients.map((r) => {
+          const release = releasedMealsByRecipient.get(r.id) || 0;
+          return release > 0
+            ? { ...r, currentAllocatedMeals: Math.max(0, r.currentAllocatedMeals - release) }
+            : r;
+        })
+      : state.recipients;
+
+  return {
+    ...state,
+    listings: updatedListings,
+    recipients: updatedRecipients,
+    missions: updatedMissions,
+    proposedPlans: updatedPlans,
+    traceEvents: [...expirationTraces, ...state.traceEvents],
+  };
+}
+
+/**
  * Runs the AI rescue coordination agent on all available surplus listings.
  * Analyzes demand, filters eligibility, computes rankings, generates proposed plans,
  * and records the execution trace.
@@ -40,9 +133,10 @@ function makeId(prefix: string): string {
  * Space Complexity: O(L + R + T)
  */
 export function runRescueAgent(
-  currentState: AppState,
+  rawState: AppState,
   currentSimulatedTime: Date = new Date()
 ): AgentRunResult {
+  const currentState = reconcileExpiredState(rawState, currentSimulatedTime);
   const runId = makeId("run");
   const runStartTime = currentSimulatedTime.toISOString();
   const traceEvents: AgentTraceEvent[] = [];
@@ -94,10 +188,20 @@ export function runRescueAgent(
     }
   );
 
-  // 2. Perform surplus estimation and matching for each available listing
+  // 2. Track tentative batch allocations across existing pending plans and this run
+  // so concurrent proposed plans distribute safely within recipient intake limits.
+  const tentativeAllocatedMeals = new Map<string, number>();
+  for (const plan of currentState.proposedPlans) {
+    if (plan.status === "pending_approval") {
+      tentativeAllocatedMeals.set(
+        plan.recipientId,
+        (tentativeAllocatedMeals.get(plan.recipientId) || 0) + plan.mealQuantity
+      );
+    }
+  }
+
   let totalSurplusEstimated = 0;
   const newPlans: ProposedPlan[] = [];
-  const updatedRecipients = [...currentState.recipients];
   const minLeadMinutes = currentState.settings.minCollectionLeadMinutes ?? 0;
 
   for (const listing of eligibleListings) {
@@ -117,9 +221,15 @@ export function runRescueAgent(
       { listingId: listing.id, category: listing.category, forecast }
     );
 
+    const projectedRecipients = currentState.recipients.map((r) => ({
+      ...r,
+      currentAllocatedMeals:
+        r.currentAllocatedMeals + (tentativeAllocatedMeals.get(r.id) || 0),
+    }));
+
     const { eligibleMatches, ineligibleMatches } = rankRecipientsForListing(
       listing,
-      updatedRecipients,
+      projectedRecipients,
       currentState.settings.weights,
       currentSimulatedTime,
       minLeadMinutes
@@ -177,6 +287,10 @@ export function runRescueAgent(
       };
 
       newPlans.push(plan);
+      tentativeAllocatedMeals.set(
+        topMatch.recipientId,
+        (tentativeAllocatedMeals.get(topMatch.recipientId) || 0) + listing.quantity
+      );
 
       addEvent(
         "PLAN_PROPOSED",
@@ -370,12 +484,13 @@ export function approveRescuePlan(
 export function rejectRescuePlan(
   state: AppState,
   planId: string,
-  reason: string = "Declined by dispatcher"
+  reason: string = "Declined by dispatcher",
+  currentSimulatedTime: Date = new Date()
 ): AppState {
   const plan = state.proposedPlans.find((p) => p.id === planId);
   if (!plan || plan.status !== "pending_approval") return state;
 
-  const now = new Date().toISOString();
+  const now = currentSimulatedTime.toISOString();
   const updatedPlans = state.proposedPlans.map((p) =>
     p.id === planId ? { ...p, status: "rejected" as const } : p
   );
@@ -644,7 +759,8 @@ export function recoverFromRecipientRejection(
 export function confirmMissionPickup(
   state: AppState,
   missionId: string,
-  notes: string = "Pickup verified at donor premises"
+  notes: string = "Pickup verified at donor premises",
+  currentSimulatedTime: Date = new Date()
 ): { updatedState: AppState; success: boolean; error?: string } {
   const mission = state.missions.find((m) => m.id === missionId);
   if (!mission) return { updatedState: state, success: false, error: "Mission not found." };
@@ -654,7 +770,7 @@ export function confirmMissionPickup(
     return { updatedState: state, success: false, error: transition.error };
   }
 
-  const now = new Date().toISOString();
+  const now = currentSimulatedTime.toISOString();
   const traceEvent: AgentTraceEvent = {
     id: makeId("evt"),
     timestamp: now,
@@ -688,7 +804,8 @@ export function confirmMissionPickup(
 export function confirmMissionDelivery(
   state: AppState,
   missionId: string,
-  notes: string = "Delivery confirmed and inspected at recipient site"
+  notes: string = "Delivery confirmed and inspected at recipient site",
+  currentSimulatedTime: Date = new Date()
 ): { updatedState: AppState; success: boolean; error?: string } {
   const mission = state.missions.find((m) => m.id === missionId);
   if (!mission) return { updatedState: state, success: false, error: "Mission not found." };
@@ -698,7 +815,7 @@ export function confirmMissionDelivery(
     return { updatedState: state, success: false, error: transition.error };
   }
 
-  const now = new Date().toISOString();
+  const now = currentSimulatedTime.toISOString();
 
   const updatedListings = state.listings.map((l) =>
     l.id === mission.listingId ? { ...l, status: "rescued" as const, updatedAt: now } : l

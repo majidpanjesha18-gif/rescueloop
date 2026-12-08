@@ -21,7 +21,7 @@ export const Button: React.FC<ButtonProps> = ({
   const sizeStyles = {
     sm: "px-2.5 py-1.5 text-xs gap-1.5",
     md: "px-3.5 py-2 text-sm gap-2",
-    lg: "px-4.5 py-2.5 text-base gap-2.5",
+    lg: "px-5 py-2.5 text-base gap-2.5",
   };
 
   const variantStyles = {

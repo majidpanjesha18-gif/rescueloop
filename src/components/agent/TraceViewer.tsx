@@ -117,20 +117,21 @@ export const TraceViewer: React.FC<TraceViewerProps> = ({ events }) => {
               >
                 <div
                   onClick={() => hasDetails && setExpandedId(isExpanded ? null : evt.id)}
-                  className={`p-3 flex items-start justify-between gap-3 cursor-pointer hover:bg-forest-50/40 ${
-                    isExpanded ? "bg-forest-50/60" : ""
-                  }`}
-                  role="button"
-                  tabIndex={0}
-                  aria-expanded={isExpanded}
+                  className={`p-3 flex items-start justify-between gap-3 ${
+                    hasDetails ? "cursor-pointer hover:bg-forest-50/40" : ""
+                  } ${isExpanded ? "bg-forest-50/60" : ""}`}
+                  role={hasDetails ? "button" : undefined}
+                  tabIndex={hasDetails ? 0 : undefined}
+                  aria-expanded={hasDetails ? isExpanded : undefined}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      if (hasDetails) setExpandedId(isExpanded ? null : evt.id);
+                    if (hasDetails && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      setExpandedId(isExpanded ? null : evt.id);
                     }
                   }}
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <span className="mt-0.5 shrink-0 text-charcoal-subtle">
+                    <span className="mt-0.5 shrink-0 text-charcoal-subtle" aria-hidden="true">
                       {isExpanded ? (
                         <ChevronDown className="w-3.5 h-3.5" />
                       ) : (

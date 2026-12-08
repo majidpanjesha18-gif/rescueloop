@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Truck,
@@ -35,6 +35,15 @@ export default function RescueMissionsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [recoveryBanner, setRecoveryBanner] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
+
+  const listingMap = useMemo(
+    () => new Map(state.listings.map((l) => [l.id, l])),
+    [state.listings]
+  );
+  const recipientMap = useMemo(
+    () => new Map(state.recipients.map((r) => [r.id, r])),
+    [state.recipients]
+  );
 
   if (!isInitialized) {
     return (
@@ -193,8 +202,8 @@ export default function RescueMissionsPage() {
                 </tr>
               ) : (
                 filteredMissions.map((mission) => {
-                  const listing = state.listings.find((l) => l.id === mission.listingId);
-                  const recipient = state.recipients.find((r) => r.id === mission.recipientId);
+                  const listing = listingMap.get(mission.listingId);
+                  const recipient = recipientMap.get(mission.recipientId);
 
                   return (
                     <tr

@@ -10,20 +10,8 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
 } from "recharts";
-import {
-  BarChart3,
-  CheckCircle2,
-  TrendingUp,
-  Scale,
-  ShieldCheck,
-  AlertCircle,
-  Clock,
-  Sparkles,
-} from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { useApp } from "@/lib/persistence/AppContext";
 import { computeAnalytics } from "@/lib/analytics/calculator";
 import { Badge } from "@/components/ui/Badge";

@@ -127,20 +127,17 @@ export function computeAnalytics(state: AppState, simulatedNow: Date = new Date(
     count: missions.filter((m) => m.status === status).length,
   }));
 
-  // 9. Walk-forward forecast accuracy using actual estimateSurplus predictions vs recorded mealsSold
+  // 9. Walk-forward forecast accuracy using actual estimateSurplus predictions vs recorded mealsSold (O(N))
   let forecastAccuracyRate: number | null = null;
   let forecastAccuracyFormatted = "Insufficient data";
 
   const sortedHistory = [...salesHistory].sort((a, b) => a.date.localeCompare(b.date));
   const walkForwardErrors: number[] = [];
+  const priorByCategory = new Map<string, typeof sortedHistory>();
 
-  for (let i = 0; i < sortedHistory.length; i++) {
-    const target = sortedHistory[i];
-    const priorSameCategory = sortedHistory
-      .slice(0, i)
-      .filter((h) => h.category === target.category);
+  for (const target of sortedHistory) {
+    const priorSameCategory = priorByCategory.get(target.category) || [];
 
-    // Evaluate only when at least 1 prior ground-truth sample exists for the category
     if (priorSameCategory.length >= 1) {
       const forecast = estimateSurplus(
         target.category,
@@ -152,6 +149,9 @@ export function computeAnalytics(state: AppState, simulatedNow: Date = new Date(
       const ape = Math.abs(forecast.predictedDemandMeals - target.mealsSold) / denom;
       walkForwardErrors.push(ape);
     }
+
+    priorSameCategory.push(target);
+    priorByCategory.set(target.category, priorSameCategory);
   }
 
   if (walkForwardErrors.length >= 3) {

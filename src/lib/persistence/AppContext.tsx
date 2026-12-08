@@ -8,19 +8,26 @@ import React, {
   useCallback,
   useRef,
 } from "react";
-import { AppState, FoodListing, Recipient } from "@/types";
+import { AppState, ApplicationSettings, FoodListing, Recipient } from "@/types";
 import { ListingFormData, RecipientFormData } from "@/types/forms";
 import {
   approveRescuePlanWithResult,
   confirmMissionDelivery,
   confirmMissionPickup,
+  reconcileExpiredState,
   recoverFromRecipientRejection,
   rejectRescuePlan,
   runRescueAgent,
 } from "../agent/engine";
 import { getInitialDemoState } from "./demo-data";
 import { loadAppState, resetToDemoState, saveAppState } from "./storage";
-import { FoodListingInputSchema, RecipientInputSchema } from "../validation/schemas";
+import {
+  ApplicationSettingsSchema,
+  FoodListingInputSchema,
+  FoodListingSchema,
+  RecipientInputSchema,
+  RecipientSchema,
+} from "../validation/schemas";
 
 export interface GeminiServiceStatus {
   configured: boolean;
@@ -34,11 +41,11 @@ interface AppContextValue {
   geminiStatus: GeminiServiceStatus | null;
   // Listings actions
   addListing: (listing: ListingFormData) => { success: boolean; error?: string };
-  updateListing: (id: string, updates: Partial<FoodListing>) => void;
+  updateListing: (id: string, updates: Partial<FoodListing>) => { success: boolean; error?: string };
   deleteListing: (id: string) => { success: boolean; error?: string };
   // Recipients actions
   addRecipient: (recipient: RecipientFormData) => { success: boolean; error?: string };
-  updateRecipient: (id: string, updates: Partial<Recipient>) => void;
+  updateRecipient: (id: string, updates: Partial<Recipient>) => { success: boolean; error?: string };
   toggleRecipientVerification: (id: string) => void;
   toggleRecipientAvailability: (id: string) => void;
   // Agent & Missions actions
@@ -51,6 +58,7 @@ interface AppContextValue {
   explainPlanWithAI: (
     planId: string
   ) => Promise<{ success: boolean; source: "gemini" | "deterministic"; error?: string }>;
+  updateSettings: (updates: Partial<ApplicationSettings>) => { success: boolean; error?: string };
   runFullAutonomousWalkthrough: () => Promise<string>;
   resetDemoData: () => void;
 }
@@ -65,7 +73,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    const loaded = loadAppState();
+    const loaded = reconcileExpiredState(loadAppState());
     stateRef.current = loaded;
     setState(loaded);
     setIsInitialized(true);
@@ -137,14 +145,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const updateListing = useCallback(
-    (id: string, updates: Partial<FoodListing>) => {
+    (id: string, updates: Partial<FoodListing>): { success: boolean; error?: string } => {
       const cur = stateRef.current;
+      const existing = cur.listings.find((l) => l.id === id);
+      if (!existing) return { success: false, error: "Listing not found." };
+      if (existing.status === "rescued") {
+        return { success: false, error: "Cannot modify a listing that has already been rescued." };
+      }
+
+      const hasActiveMission = cur.missions.some(
+        (m) => m.listingId === id && ["approved", "pickup_confirmed"].includes(m.status)
+      );
+      if (hasActiveMission && updates.quantity !== undefined && updates.quantity !== existing.quantity) {
+        return {
+          success: false,
+          error: "Cannot change quantity while listing is assigned to an active mission.",
+        };
+      }
+
+      const candidate = {
+        ...existing,
+        ...updates,
+        id: existing.id,
+        updatedAt: new Date().toISOString(),
+      };
+      const parsed = FoodListingSchema.safeParse(candidate);
+      if (!parsed.success) {
+        return {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid listing update.",
+        };
+      }
+
       commitState({
         ...cur,
         listings: cur.listings.map((l) =>
-          l.id === id ? { ...l, ...updates, updatedAt: new Date().toISOString() } : l
+          l.id === id
+            ? {
+                ...parsed.data,
+                createdAt: parsed.data.createdAt ?? existing.createdAt,
+                updatedAt: parsed.data.updatedAt ?? new Date().toISOString(),
+              }
+            : l
         ),
       });
+      return { success: true };
     },
     [commitState]
   );
@@ -197,12 +242,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const updateRecipient = useCallback(
-    (id: string, updates: Partial<Recipient>) => {
+    (id: string, updates: Partial<Recipient>): { success: boolean; error?: string } => {
       const cur = stateRef.current;
+      const existing = cur.recipients.find((r) => r.id === id);
+      if (!existing) return { success: false, error: "Recipient not found." };
+
+      const candidate = {
+        ...existing,
+        ...updates,
+        id: existing.id,
+      };
+      const parsed = RecipientSchema.safeParse(candidate);
+      if (!parsed.success) {
+        return {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid recipient update.",
+        };
+      }
+      if (parsed.data.capacityMeals < parsed.data.currentAllocatedMeals) {
+        return {
+          success: false,
+          error: `Capacity (${parsed.data.capacityMeals}) cannot be below currently allocated meals (${parsed.data.currentAllocatedMeals}).`,
+        };
+      }
+
       commitState({
         ...cur,
-        recipients: cur.recipients.map((r) => (r.id === id ? { ...r, ...updates } : r)),
+        recipients: cur.recipients.map((r) => (r.id === id ? parsed.data : r)),
       });
+      return { success: true };
     },
     [commitState]
   );
@@ -425,6 +493,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return "1-Click Walkthrough executed: Matched → Approved → Rejected → Recovered fallback → Picked up → Verified Delivery confirmed!";
   }, [commitState]);
 
+  const updateSettings = useCallback(
+    (updates: Partial<ApplicationSettings>): { success: boolean; error?: string } => {
+      const cur = stateRef.current;
+      const candidate = {
+        ...cur.settings,
+        ...updates,
+        weights: updates.weights ? { ...cur.settings.weights, ...updates.weights } : cur.settings.weights,
+      };
+      const parsed = ApplicationSettingsSchema.safeParse(candidate);
+      if (!parsed.success) {
+        return {
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid settings configuration.",
+        };
+      }
+      commitState({ ...cur, settings: parsed.data });
+      return { success: true };
+    },
+    [commitState]
+  );
+
   const resetDemoData = useCallback(() => {
     const fresh = resetToDemoState();
     stateRef.current = fresh;
@@ -451,6 +540,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         confirmPickup,
         confirmDelivery,
         explainPlanWithAI,
+        updateSettings,
         runFullAutonomousWalkthrough,
         resetDemoData,
       }}

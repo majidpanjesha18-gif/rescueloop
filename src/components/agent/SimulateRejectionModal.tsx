@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { RescueMission } from "@/types";
+import { FoodListing, Recipient, RescueMission } from "@/types";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
 
@@ -10,6 +10,8 @@ interface SimulateRejectionModalProps {
   isOpen: boolean;
   onClose: () => void;
   missions: RescueMission[];
+  recipients?: Recipient[];
+  listings?: FoodListing[];
   onSimulate: (missionId: string, reason: string) => void;
 }
 
@@ -17,8 +19,18 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
   isOpen,
   onClose,
   missions,
+  recipients = [],
+  listings = [],
   onSimulate,
 }) => {
+  const recipientNames = useMemo(
+    () => new Map(recipients.map((r) => [r.id, r.name])),
+    [recipients]
+  );
+  const listingTitles = useMemo(
+    () => new Map(listings.map((l) => [l.id, l.title])),
+    [listings]
+  );
   const eligibleMissions = useMemo(
     () => missions.filter((m) => ["approved", "pickup_confirmed"].includes(m.status)),
     [missions]
@@ -85,11 +97,16 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
                 onChange={(e) => setSelectedMissionId(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-surface-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-forest-800"
               >
-                {eligibleMissions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id} — {m.mealQuantity} meals (Target: {m.recipientId})
-                  </option>
-                ))}
+                {eligibleMissions.map((m) => {
+                  const recipientLabel = recipientNames.get(m.recipientId) || m.recipientId;
+                  const listingLabel = listingTitles.get(m.listingId);
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.mealQuantity} meals → {recipientLabel}
+                      {listingLabel ? ` (${listingLabel})` : ` [${m.id}]`}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 

@@ -8,36 +8,51 @@ import {
   XCircle,
   Clock,
   ArrowRight,
-  ShieldCheck,
   Building2,
-  Scale,
-  MapPin,
-  HelpCircle,
+  ShieldAlert,
 } from "lucide-react";
 import { ProposedPlan } from "@/types";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 
+interface ExcludedRecipientReason {
+  name: string;
+  reasons: string[];
+}
+
 interface PlanCardProps {
   plan: ProposedPlan;
+  ineligibleReasons?: ExcludedRecipientReason[];
   onApprove: (planId: string) => void;
   onReject: (planId: string) => void;
-  onExplainAI: (planId: string) => Promise<{ success: boolean; source: 'gemini' | 'deterministic' }>;
+  onExplainAI: (
+    planId: string
+  ) => Promise<{ success: boolean; source: "gemini" | "deterministic"; error?: string }>;
 }
 
 export const PlanCard: React.FC<PlanCardProps> = ({
   plan,
+  ineligibleReasons = [],
   onApprove,
   onReject,
   onExplainAI,
 }) => {
   const [isExplaining, setIsExplaining] = useState(false);
   const [showFactors, setShowFactors] = useState(false);
+  const [showExcluded, setShowExcluded] = useState(false);
+  const [explainFeedback, setExplainFeedback] = useState<string | null>(null);
 
   const handleExplain = async () => {
     setIsExplaining(true);
-    await onExplainAI(plan.id);
-    setIsExplaining(false);
+    setExplainFeedback(null);
+    try {
+      const res = await onExplainAI(plan.id);
+      if (!res.success && res.error) {
+        setExplainFeedback(res.error);
+      }
+    } finally {
+      setIsExplaining(false);
+    }
   };
 
   const getScoreColor = (score: number) => {
@@ -98,8 +113,14 @@ export const PlanCard: React.FC<PlanCardProps> = ({
               {plan.mealQuantity} meals
             </span>
             <span className="text-charcoal-muted flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5" />
-              Before {new Date(plan.deadline).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              Before{" "}
+              {new Date(plan.deadline).toLocaleString([], {
+                month: "short",
+                day: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
             </span>
           </div>
         </div>
@@ -129,11 +150,12 @@ export const PlanCard: React.FC<PlanCardProps> = ({
             </span>
 
             <button
+              type="button"
               onClick={handleExplain}
               disabled={isExplaining}
-              className="text-[11px] text-forest-800 font-medium hover:underline flex items-center gap-1"
+              className="text-[11px] text-forest-800 font-medium hover:underline flex items-center gap-1 disabled:opacity-60"
             >
-              <Sparkles className={`w-3 h-3 ${isExplaining ? "animate-spin" : ""}`} />
+              <Sparkles className={`w-3 h-3 ${isExplaining ? "animate-spin" : ""}`} aria-hidden="true" />
               {isExplaining ? "Analyzing..." : "Gemini Re-Analyze"}
             </button>
           </div>
@@ -142,16 +164,23 @@ export const PlanCard: React.FC<PlanCardProps> = ({
         <p className="text-xs text-charcoal leading-relaxed">
           {plan.explanation}
         </p>
+        {explainFeedback && (
+          <p role="alert" className="text-[11px] text-rose-700 font-medium">
+            {explainFeedback}
+          </p>
+        )}
       </div>
 
       {/* Match Factor Breakdown Toggle */}
       <div>
         <button
+          type="button"
           onClick={() => setShowFactors(!showFactors)}
+          aria-expanded={showFactors}
           className="text-xs text-charcoal-muted hover:text-charcoal font-medium flex items-center gap-1"
         >
           <span>{showFactors ? "Hide factor scores" : "View transparent factor scores"}</span>
-          <ArrowRight className={`w-3 h-3 transition-transform ${showFactors ? "rotate-90" : ""}`} />
+          <ArrowRight className={`w-3 h-3 transition-transform ${showFactors ? "rotate-90" : ""}`} aria-hidden="true" />
         </button>
 
         {showFactors && (
@@ -206,6 +235,36 @@ export const PlanCard: React.FC<PlanCardProps> = ({
               {i < plan.fallbackRecipients.length - 1 ? ", " : ""}
             </span>
           ))}
+        </div>
+      )}
+
+      {/* Deterministic Safety Exclusions Toggle */}
+      {ineligibleReasons.length > 0 && (
+        <div>
+          <button
+            type="button"
+            onClick={() => setShowExcluded(!showExcluded)}
+            aria-expanded={showExcluded}
+            className="text-[11px] text-amber-800 hover:text-amber-950 font-medium flex items-center gap-1"
+          >
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {showExcluded
+                ? "Hide excluded partners"
+                : `${ineligibleReasons.length} partner(s) excluded by deterministic safety gate`}
+            </span>
+          </button>
+
+          {showExcluded && (
+            <ul className="mt-2 p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 text-[11px] text-amber-950 space-y-1">
+              {ineligibleReasons.map((item) => (
+                <li key={item.name}>
+                  <span className="font-semibold">{item.name}:</span>{" "}
+                  <span>{item.reasons.join("; ")}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

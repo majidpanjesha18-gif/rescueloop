@@ -74,7 +74,9 @@ const MetricsGridComponent: React.FC<MetricsGridProps> = ({ metrics }) => {
         return (
           <div
             key={idx}
-            className="p-4 rounded-xl bg-white border border-surface-border shadow-xs hover:border-forest-200 transition-colors"
+            className={`p-4 rounded-xl bg-white border shadow-xs hover:border-forest-200 transition-colors ${
+              card.alert ? "border-amber-300" : "border-surface-border"
+            }`}
           >
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-medium text-charcoal-subtle">

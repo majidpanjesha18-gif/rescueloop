@@ -79,3 +79,62 @@ export function sanitizePromptText(value: string, maxLength: number = 200): stri
     .trim()
     .slice(0, maxLength);
 }
+
+/**
+ * Verifies same-origin (when Origin header is supplied by browser) and JSON Content-Type,
+ * then parses a bounded JSON request body up to maxBytes (default 64 KB).
+ */
+export async function parseBoundedJsonBody(
+  req: NextRequest,
+  maxBytes: number = 65_536
+): Promise<
+  | { ok: true; data: unknown }
+  | { ok: false; status: 400 | 403 | 413 | 415; error: string }
+> {
+  const originHeader = req.headers.get("origin");
+  const hostHeader = req.headers.get("host");
+  if (originHeader && hostHeader) {
+    try {
+      const originHost = new URL(originHeader).host;
+      if (originHost !== hostHeader) {
+        return { ok: false, status: 403, error: "Cross-origin request rejected." };
+      }
+    } catch {
+      return { ok: false, status: 403, error: "Invalid request origin." };
+    }
+  }
+
+  const contentType = req.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("application/json")) {
+    return {
+      ok: false,
+      status: 415,
+      error: "Content-Type must be application/json.",
+    };
+  }
+
+  const contentLengthHeader = req.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declaredLen = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      return { ok: false, status: 413, error: "Request payload exceeds maximum allowed size." };
+    }
+  }
+
+  let rawText: string;
+  try {
+    rawText = await req.text();
+  } catch {
+    return { ok: false, status: 400, error: "Unable to read request body." };
+  }
+
+  if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+    return { ok: false, status: 413, error: "Request payload exceeds maximum allowed size." };
+  }
+
+  try {
+    return { ok: true, data: JSON.parse(rawText) };
+  } catch {
+    return { ok: false, status: 400, error: "Malformed JSON request body." };
+  }
+}

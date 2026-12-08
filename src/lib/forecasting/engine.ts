@@ -21,18 +21,20 @@ export function estimateSurplus(
   history: HistoricalSalesRecord[],
   targetDayOfWeek?: number
 ): ForecastResult {
+  const safeAvailableMeals = Math.max(0, Math.round(availableQuantityMeals));
+
   // Filter history for this specific food category
   const categoryHistory = history.filter((h) => h.category === category);
 
   if (categoryHistory.length === 0) {
     // Zero history: transparent baseline assumption
-    const baselineAssumption = Math.round(availableQuantityMeals * 0.7); // Assume 70% typical consumption
-    const surplus = Math.max(0, availableQuantityMeals - baselineAssumption);
+    const baselineAssumption = Math.round(safeAvailableMeals * 0.7); // Assume 70% typical consumption
+    const surplus = Math.max(0, safeAvailableMeals - baselineAssumption);
 
     return {
       category,
       predictedDemandMeals: baselineAssumption,
-      availableQuantityMeals,
+      availableQuantityMeals: safeAvailableMeals,
       estimatedSurplusMeals: surplus,
       isBaselineFallback: true,
       confidenceScore: 0.2,
@@ -42,7 +44,10 @@ export function estimateSurplus(
   }
 
   const currentDow = targetDayOfWeek ?? new Date().getDay();
-  const sameDayRecords = categoryHistory.filter((h) => h.dayOfWeek === currentDow);
+  // Sort chronologically so recency weighting is invariant to input array order
+  const sameDayRecords = categoryHistory
+    .filter((h) => h.dayOfWeek === currentDow)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   let predictedDemand = 0;
   let confidence = 0.5;
@@ -69,12 +74,12 @@ export function estimateSurplus(
     explanation = `Demand estimated from rolling average of ${categoryHistory.length} total historical records across all days.`;
   }
 
-  const surplus = Math.max(0, availableQuantityMeals - predictedDemand);
+  const surplus = Math.max(0, safeAvailableMeals - predictedDemand);
 
   return {
     category,
     predictedDemandMeals: predictedDemand,
-    availableQuantityMeals,
+    availableQuantityMeals: safeAvailableMeals,
     estimatedSurplusMeals: surplus,
     isBaselineFallback: false,
     confidenceScore: Math.round(confidence * 100) / 100,

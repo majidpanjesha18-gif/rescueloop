@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   ArrowRight,
   Bot,
-  Play,
   Sparkles,
   CheckCircle2,
 } from "lucide-react";
@@ -31,9 +30,12 @@ export const DemoScenarioBanner: React.FC = () => {
   const handleRunFullWalkthrough = async () => {
     setIsRunning(true);
     setWalkthroughSuccess(null);
-    const msg = await runFullAutonomousWalkthrough();
-    setWalkthroughSuccess(msg);
-    setIsRunning(false);
+    try {
+      const msg = await runFullAutonomousWalkthrough();
+      setWalkthroughSuccess(msg);
+    } finally {
+      setIsRunning(false);
+    }
   };
 
   return (

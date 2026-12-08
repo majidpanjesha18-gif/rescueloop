@@ -35,6 +35,7 @@ export default function RecipientDirectoryPage() {
   const [filterType, setFilterType] = useState<string>("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRecipient, setEditingRecipient] = useState<Recipient | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   if (!isInitialized) {
     return (
@@ -55,11 +56,18 @@ export default function RecipientDirectoryPage() {
   });
 
   const handleSaveRecipient = (data: RecipientFormData) => {
+    setActionError(null);
     if (editingRecipient) {
-      updateRecipient(editingRecipient.id, data);
+      const res = updateRecipient(editingRecipient.id, data);
+      if (!res.success) {
+        setActionError(res.error || "Unable to update recipient.");
+      }
       setEditingRecipient(null);
     } else {
-      addRecipient(data);
+      const res = addRecipient(data);
+      if (!res.success) {
+        setActionError(res.error || "Unable to register recipient.");
+      }
     }
   };
 
@@ -91,12 +99,21 @@ export default function RecipientDirectoryPage() {
 
       {/* Safety & Eligibility Rule Notice */}
       <div className="p-3.5 rounded-xl border border-forest-200 bg-forest-50/50 flex items-start gap-3 text-xs text-forest-950">
-        <ShieldCheck className="w-5 h-5 text-forest-800 shrink-0 mt-0.5" />
+        <ShieldCheck className="w-5 h-5 text-forest-800 shrink-0 mt-0.5" aria-hidden="true" />
         <div className="leading-relaxed">
           <span className="font-semibold text-forest-900">Deterministic Safety Gate:</span>{" "}
           Unverified organizations or facilities marked unavailable are automatically rejected by the matching engine before any match score is computed. No AI recommendation can bypass certification or temperature compliance.
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" className="underline font-medium">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Filters Toolbar */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between p-3 rounded-xl bg-white border border-surface-border">
@@ -243,7 +260,10 @@ export default function RecipientDirectoryPage() {
 
                 <div className="flex items-center gap-1">
                   <button
+                    type="button"
                     onClick={() => toggleRecipientVerification(recipient.id)}
+                    aria-pressed={recipient.isVerified}
+                    aria-label={`Toggle verification for ${recipient.name}`}
                     className="px-2 py-1 text-[10px] font-medium border border-surface-border rounded-md hover:bg-surface-muted transition-colors text-charcoal"
                     title="Toggle verification status to test safety filtering"
                   >
@@ -251,7 +271,10 @@ export default function RecipientDirectoryPage() {
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => toggleRecipientAvailability(recipient.id)}
+                    aria-pressed={recipient.isAvailable}
+                    aria-label={`Toggle availability for ${recipient.name}`}
                     className="px-2 py-1 text-[10px] font-medium border border-surface-border rounded-md hover:bg-surface-muted transition-colors text-charcoal"
                     title="Toggle availability status to test safety filtering"
                   >

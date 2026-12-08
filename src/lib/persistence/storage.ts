@@ -1,8 +1,12 @@
 import { AppState } from "@/types";
 import { getInitialDemoState } from "./demo-data";
 import {
+  AgentRunSchema,
+  AgentTraceEventSchema,
   ApplicationSettingsSchema,
   FoodListingSchema,
+  HistoricalSalesRecordSchema,
+  ProposedPlanSchema,
   RecipientSchema,
   RescueMissionSchema,
 } from "../validation/schemas";
@@ -11,7 +15,7 @@ const STORAGE_KEY = "rescueloop_app_state_v1";
 
 /**
  * Loads the current application state from localStorage safely.
- * Validates persisted entities against Zod schemas and falls back to demo state if corrupt.
+ * Validates all persisted collections against Zod schemas and falls back safely if corrupt.
  */
 export function loadAppState(): AppState {
   if (typeof window === "undefined") {
@@ -40,10 +44,8 @@ export function loadAppState(): AppState {
     }
 
     const defaults = getInitialDemoState();
-
     const fallbackTimestamp = new Date().toISOString();
 
-    // Validate each record individually to discard tampered/corrupt entries safely
     const validListings = parsed.listings
       .map((item) => FoodListingSchema.safeParse(item))
       .filter((r) => r.success)
@@ -63,6 +65,34 @@ export function loadAppState(): AppState {
       .filter((r) => r.success)
       .map((r) => r.data);
 
+    const validSalesHistory = Array.isArray(parsed.salesHistory)
+      ? parsed.salesHistory
+          .map((item) => HistoricalSalesRecordSchema.safeParse(item))
+          .filter((r) => r.success)
+          .map((r) => r.data)
+      : defaults.salesHistory;
+
+    const validProposedPlans = Array.isArray(parsed.proposedPlans)
+      ? parsed.proposedPlans
+          .map((item) => ProposedPlanSchema.safeParse(item))
+          .filter((r) => r.success)
+          .map((r) => r.data)
+      : [];
+
+    const validAgentRuns = Array.isArray(parsed.agentRuns)
+      ? parsed.agentRuns
+          .map((item) => AgentRunSchema.safeParse(item))
+          .filter((r) => r.success)
+          .map((r) => r.data)
+      : [];
+
+    const validTraceEvents = Array.isArray(parsed.traceEvents)
+      ? parsed.traceEvents
+          .map((item) => AgentTraceEventSchema.safeParse(item))
+          .filter((r) => r.success)
+          .map((r) => r.data)
+      : [];
+
     const validSettingsResult = ApplicationSettingsSchema.safeParse(parsed.settings);
     const settings = validSettingsResult.success
       ? validSettingsResult.data
@@ -71,11 +101,11 @@ export function loadAppState(): AppState {
     return {
       listings: validListings,
       recipients: validRecipients,
-      salesHistory: Array.isArray(parsed.salesHistory) ? parsed.salesHistory : defaults.salesHistory,
+      salesHistory: validSalesHistory,
       missions: validMissions,
-      proposedPlans: Array.isArray(parsed.proposedPlans) ? parsed.proposedPlans : [],
-      agentRuns: Array.isArray(parsed.agentRuns) ? parsed.agentRuns : [],
-      traceEvents: Array.isArray(parsed.traceEvents) ? parsed.traceEvents : [],
+      proposedPlans: validProposedPlans,
+      agentRuns: validAgentRuns,
+      traceEvents: validTraceEvents,
       settings,
     };
   } catch (err) {

@@ -39,6 +39,7 @@ Commercial kitchens, restaurants, caterers, and supermarkets regularly prepare p
   - `POST /api/gemini/briefing` — Operational risk & bottleneck briefing (`@google/generative-ai` + deterministic fallback)
   - `GET /api/gemini/status` — Safe capability check (`configured`, `model`, `mapsConfigured`; never returns keys)
   - `POST /api/maps/distance` — Google Maps Distance Matrix API lookup with Haversine and manual fallback
+  - `GET /api/health` — Operational readiness probe reporting server health and non-secret service flags
 
 ---
 
@@ -127,9 +128,9 @@ When an active mission is rejected (`recoverFromRecipientRejection`):
 
 ## 12. Testing Methodology & Results
 
-Vitest (`npm test`) executes 30 automated unit, integration, edge-case, and API route tests across:
+Vitest (`npm test`) executes 35 automated unit, integration, edge-case, and API route tests across:
 - `src/tests/rescueloop.test.ts` (14 core engine verification tests)
-- `src/tests/business-and-api.test.ts` (16 unit, multi-hop recovery, forecasting accuracy, edge-case, rate-limiting, and API route validation tests)
+- `src/tests/business-and-api.test.ts` (21 unit, batch allocation, expiration reconciliation, multi-hop recovery, forecasting accuracy, `localStorage` Zod sanitization, payload-size/rate-limit security, and API route tests)
 
 Run locally:
 ```bash

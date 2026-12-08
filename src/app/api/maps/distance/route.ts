@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { MapsDistanceRequestSchema } from "@/lib/validation/schemas";
-import { checkRateLimit, getClientIdentifier } from "@/lib/server/security";
+import {
+  checkRateLimit,
+  getClientIdentifier,
+  parseBoundedJsonBody,
+} from "@/lib/server/security";
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -28,12 +32,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  let rawBody: unknown;
-  try {
-    rawBody = await req.json();
-  } catch {
-    return NextResponse.json({ error: "Malformed JSON request body." }, { status: 400 });
+  const bodyParse = await parseBoundedJsonBody(req);
+  if (!bodyParse.ok) {
+    return NextResponse.json({ error: bodyParse.error }, { status: bodyParse.status });
   }
+  const rawBody = bodyParse.data;
 
   const parsed = MapsDistanceRequestSchema.safeParse(rawBody);
   if (!parsed.success) {

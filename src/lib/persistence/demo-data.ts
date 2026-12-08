@@ -4,7 +4,6 @@ import { DEFAULT_WEIGHTS } from "../matching/scoring";
 export function getInitialDemoState(): AppState {
   // Set consistent demo timestamps based on current local date
   const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
 
   const inHours = (h: number) => new Date(now.getTime() + h * 60 * 60 * 1000).toISOString();
   const pastHours = (h: number) => new Date(now.getTime() - h * 60 * 60 * 1000).toISOString();
