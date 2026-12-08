@@ -35,28 +35,34 @@ export const ListingStatusEnum = z.enum([
 ]);
 
 export const FoodListingSchema = z.object({
-  id: z.string().min(1),
-  title: z.string().min(2, "Title must be at least 2 characters"),
-  description: z.string().default(""),
+  id: z.string().min(1).max(120),
+  title: z.string().trim().min(2, "Title must be at least 2 characters").max(160),
+  description: z.string().max(1000).default(""),
   category: FoodCategoryEnum,
-  quantity: z.number().int().positive("Quantity must be greater than 0"),
-  unit: z.string().default("meals"),
+  quantity: z.number().int().positive("Quantity must be greater than 0").max(100000),
+  unit: z.string().trim().min(1).max(40).default("meals"),
   preparationTime: z.string().datetime({ message: "Must be a valid ISO datetime" }),
   safeCollectionDeadline: z.string().datetime({ message: "Must be a valid ISO datetime" }),
   storageRequirement: StorageRequirementEnum,
-  dietaryFlags: z.array(DietaryTypeEnum).default([]),
+  dietaryFlags: z.array(DietaryTypeEnum).max(10).default([]),
   pickupLocation: z.object({
-    name: z.string().min(2),
-    address: z.string().min(3),
-    contactPhone: z.string().min(5),
-    lat: z.number().optional(),
-    lng: z.number().optional(),
+    name: z.string().trim().min(2).max(160),
+    address: z.string().trim().min(3).max(250),
+    contactPhone: z.string().trim().min(5).max(40),
+    lat: z.number().min(-90).max(90).optional(),
+    lng: z.number().min(-180).max(180).optional(),
   }),
   status: ListingStatusEnum.default("available"),
-  donorName: z.string().min(2),
-  safetyNotes: z.string().optional(),
+  donorName: z.string().trim().min(2).max(160),
+  safetyNotes: z.string().max(500).optional(),
   createdAt: z.string().datetime().optional(),
   updatedAt: z.string().datetime().optional(),
+});
+
+export const FoodListingInputSchema = FoodListingSchema.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
 });
 
 export const RecipientTypeEnum = z.enum([
@@ -68,70 +74,161 @@ export const RecipientTypeEnum = z.enum([
 ]);
 
 export const RecipientSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(2),
+  id: z.string().min(1).max(120),
+  name: z.string().trim().min(2).max(160),
   type: RecipientTypeEnum,
-  address: z.string().min(3),
-  distanceKm: z.number().nonnegative(),
-  capacityMeals: z.number().int().positive(),
-  currentAllocatedMeals: z.number().int().nonnegative().default(0),
+  address: z.string().trim().min(3).max(250),
+  distanceKm: z.number().nonnegative().max(1000),
+  capacityMeals: z.number().int().positive().max(100000),
+  currentAllocatedMeals: z.number().int().nonnegative().max(100000).default(0),
   collectionWindow: z.object({
     start: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
     end: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
   }),
-  acceptedCategories: z.array(FoodCategoryEnum).min(1, "Must accept at least one category"),
-  storageCapabilities: z.array(StorageRequirementEnum).min(1, "Must support at least one storage type"),
-  dietaryCapabilities: z.array(DietaryTypeEnum).default([]),
+  acceptedCategories: z.array(FoodCategoryEnum).min(1, "Must accept at least one category").max(10),
+  storageCapabilities: z.array(StorageRequirementEnum).min(1, "Must support at least one storage type").max(10),
+  dietaryCapabilities: z.array(DietaryTypeEnum).max(10).default([]),
   isVerified: z.boolean(),
   isAvailable: z.boolean(),
-  contactName: z.string().min(2),
-  phone: z.string().min(5),
-  completedMissionsCount: z.number().int().nonnegative().default(0),
-  rejectedMissionsCount: z.number().int().nonnegative().default(0),
+  contactName: z.string().trim().min(2).max(120),
+  phone: z.string().trim().min(5).max(40),
+  completedMissionsCount: z.number().int().nonnegative().max(1000000).default(0),
+  rejectedMissionsCount: z.number().int().nonnegative().max(1000000).default(0),
   recordedReliabilityScore: z.number().min(0).max(1).nullable().default(null),
+});
+
+export const RecipientInputSchema = RecipientSchema.omit({ id: true });
+
+export const MissionStatusEnum = z.enum([
+  "proposed",
+  "approved",
+  "pickup_confirmed",
+  "delivery_confirmed",
+  "rejected",
+  "needs_reassignment",
+  "expired",
+  "cancelled",
+]);
+
+export const MatchFactorScoreSchema = z.object({
+  collectionFeasibility: z.number().min(0).max(1),
+  capacityFit: z.number().min(0).max(1),
+  routeSuitability: z.number().min(0).max(1),
+  timeUrgency: z.number().min(0).max(1),
+  foodCompatibility: z.number().min(0).max(1),
+  recipientReliability: z.number().min(0).max(1),
+});
+
+export const RescueMissionSchema = z.object({
+  id: z.string().min(1).max(120),
+  listingId: z.string().min(1).max(120),
+  recipientId: z.string().min(1).max(120),
+  mealQuantity: z.number().int().positive().max(100000),
+  pickupDeadline: z.string().datetime(),
+  status: MissionStatusEnum,
+  matchScore: z.number().min(0).max(100),
+  rejectionReason: z.string().max(500).optional(),
+  recoveryAttemptCount: z.number().int().nonnegative().max(100),
+  history: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(120),
+        timestamp: z.string().datetime(),
+        fromStatus: z.union([MissionStatusEnum, z.literal("none")]),
+        toStatus: MissionStatusEnum,
+        note: z.string().max(500),
+        actor: z.enum(["agent", "user", "recipient", "system"]),
+      })
+    )
+    .max(200),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+
+export const ApplicationSettingsSchema = z.object({
+  geminiModel: z.string().min(1).max(100),
+  weights: z.object({
+    feasibility: z.number().min(0).max(1),
+    capacity: z.number().min(0).max(1),
+    route: z.number().min(0).max(1),
+    urgency: z.number().min(0).max(1),
+    compatibility: z.number().min(0).max(1),
+    reliability: z.number().min(0).max(1),
+  }),
+  minCollectionLeadMinutes: z.number().int().min(0).max(720),
 });
 
 export const GeminiExplainRequestSchema = z.object({
   listing: z.object({
-    id: z.string(),
-    title: z.string(),
-    category: z.string(),
-    quantity: z.number(),
-    storageRequirement: z.string(),
-    safeCollectionDeadline: z.string(),
+    id: z.string().min(1).max(120),
+    title: z.string().min(1).max(160),
+    category: z.string().min(1).max(60),
+    quantity: z.number().int().positive().max(100000),
+    storageRequirement: z.string().min(1).max(40),
+    safeCollectionDeadline: z.string().min(1).max(64),
   }),
   matchedRecipient: z.object({
-    id: z.string(),
-    name: z.string(),
-    type: z.string(),
-    distanceKm: z.number(),
-    capacityMeals: z.number(),
+    id: z.string().min(1).max(120),
+    name: z.string().min(1).max(160),
+    type: z.string().min(1).max(60),
+    distanceKm: z.number().nonnegative().max(1000),
+    capacityMeals: z.number().int().positive().max(100000),
     collectionWindow: z.object({
-      start: z.string(),
-      end: z.string(),
+      start: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/),
+      end: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/),
     }),
   }),
-  matchScore: z.number(),
-  factors: z.object({
-    collectionFeasibility: z.number(),
-    capacityFit: z.number(),
-    routeSuitability: z.number(),
-    timeUrgency: z.number(),
-    foodCompatibility: z.number(),
-    recipientReliability: z.number(),
-  }),
-  fallbacks: z.array(
-    z.object({
-      recipientName: z.string(),
-      score: z.number(),
-      reason: z.string(),
-    })
-  ).default([]),
+  matchScore: z.number().min(0).max(100),
+  factors: MatchFactorScoreSchema,
+  fallbacks: z
+    .array(
+      z.object({
+        recipientName: z.string().min(1).max(160),
+        score: z.number().min(0).max(100),
+        reason: z.string().max(400),
+      })
+    )
+    .max(5)
+    .default([]),
 });
 
 export const GeminiExplainResponseSchema = z.object({
-  summary: z.string().min(10),
-  primaryRecommendationReason: z.string().min(5),
-  tradeOffAnalysis: z.string().min(10),
-  riskMitigation: z.string().min(5),
+  summary: z.string().min(10).max(1500),
+  primaryRecommendationReason: z.string().min(5).max(800),
+  tradeOffAnalysis: z.string().min(10).max(1200),
+  riskMitigation: z.string().min(5).max(800),
+});
+
+export const GeminiBriefingRequestSchema = z.object({
+  urgentListings: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(160),
+        quantity: z.number().int().positive().max(100000),
+        storageRequirement: StorageRequirementEnum,
+        hoursRemaining: z.number().min(0).max(1000),
+      })
+    )
+    .max(20),
+  activeMissionsCount: z.number().int().nonnegative().max(10000),
+  pendingPlansCount: z.number().int().nonnegative().max(10000),
+  recentRejectionsCount: z.number().int().nonnegative().max(10000),
+  availableRecipientsCount: z.number().int().nonnegative().max(10000),
+});
+
+export const GeminiBriefingResponseSchema = z.object({
+  operationalStatus: z.enum(["nominal", "elevated_risk", "critical"]),
+  headline: z.string().min(8).max(300),
+  priorityActions: z.array(z.string().min(5).max(300)).min(1).max(5),
+  bottleneckWatch: z.string().min(8).max(600),
+});
+
+export const MapsDistanceRequestSchema = z.object({
+  originAddress: z.string().trim().min(3).max(250),
+  destinationAddress: z.string().trim().min(3).max(250),
+  originLat: z.number().min(-90).max(90).optional(),
+  originLng: z.number().min(-180).max(180).optional(),
+  destLat: z.number().min(-90).max(90).optional(),
+  destLng: z.number().min(-180).max(180).optional(),
+  fallbackDistanceKm: z.number().nonnegative().max(1000).optional(),
 });

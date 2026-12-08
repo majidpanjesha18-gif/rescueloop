@@ -11,13 +11,21 @@ import {
   Truck,
   BarChart3,
   Leaf,
-  ChevronRight,
+  X,
 } from "lucide-react";
 import { useApp } from "@/lib/persistence/AppContext";
 
-export const Sidebar: React.FC = () => {
+interface SidebarProps {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  mobileOpen = false,
+  onCloseMobile,
+}) => {
   const pathname = usePathname();
-  const { state } = useApp();
+  const { state, geminiStatus } = useApp();
 
   const pendingPlansCount = state.proposedPlans.filter(
     (p) => p.status === "pending_approval"
@@ -66,25 +74,44 @@ export const Sidebar: React.FC = () => {
     },
   ];
 
-  return (
-    <aside className="w-64 border-r border-surface-border bg-white flex flex-col shrink-0 min-h-screen">
+  const modelDisplay = geminiStatus
+    ? geminiStatus.configured
+      ? `${geminiStatus.model} (Live)`
+      : "Deterministic Engine"
+    : state.settings.geminiModel;
+
+  const sidebarContent = (
+    <>
       {/* Brand Header */}
-      <div className="p-5 border-b border-surface-border flex items-center gap-3">
-        <div className="w-9 h-9 rounded-lg bg-forest-900 flex items-center justify-center text-white shadow-xs">
-          <Leaf className="w-5 h-5 text-lime-accent" />
+      <div className="p-5 border-b border-surface-border flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-forest-900 flex items-center justify-center text-white shadow-xs">
+            <Leaf className="w-5 h-5 text-lime-accent" aria-hidden="true" />
+          </div>
+          <div>
+            <h1 className="font-bold text-forest-950 text-base leading-tight tracking-tight">
+              RescueLoop<span className="text-lime-dark font-black">.ai</span>
+            </h1>
+            <p className="text-[11px] text-charcoal-subtle font-medium">
+              Food Surplus Intelligence
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="font-bold text-forest-950 text-base leading-tight tracking-tight">
-            RescueLoop<span className="text-lime-dark font-black">.ai</span>
-          </h1>
-          <p className="text-[11px] text-charcoal-subtle font-medium">
-            Food Surplus Intelligence
-          </p>
-        </div>
+
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="md:hidden p-1.5 rounded-lg text-charcoal-muted hover:text-charcoal hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-forest-700"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-3 space-y-1">
+      <nav aria-label="Main navigation" className="flex-1 p-3 space-y-1">
         <div className="px-3 py-1.5 text-[11px] font-semibold tracking-wider text-charcoal-subtle uppercase">
           Coordination Platform
         </div>
@@ -96,7 +123,9 @@ export const Sidebar: React.FC = () => {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+              onClick={onCloseMobile}
+              aria-current={isActive ? "page" : undefined}
+              className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all focus:outline-none focus:ring-2 focus:ring-forest-700 ${
                 isActive
                   ? "bg-forest-900 text-white shadow-xs"
                   : "text-charcoal hover:bg-forest-50 hover:text-forest-900"
@@ -107,6 +136,7 @@ export const Sidebar: React.FC = () => {
                   className={`w-4 h-4 ${
                     isActive ? "text-lime-accent" : "text-charcoal-muted"
                   }`}
+                  aria-hidden="true"
                 />
                 <span>{item.name}</span>
               </div>
@@ -132,15 +162,38 @@ export const Sidebar: React.FC = () => {
       <div className="p-4 border-t border-surface-border bg-surface-muted/50">
         <div className="flex items-center justify-between text-xs text-charcoal-muted mb-2">
           <span className="font-medium text-charcoal">Metro Regional Hub</span>
-          <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" aria-hidden="true"></span>
         </div>
         <div className="text-[11px] text-charcoal-subtle">
           Coordinator: <span className="text-charcoal font-medium">Demo Dispatcher</span>
         </div>
-        <div className="text-[10px] text-charcoal-subtle mt-1 font-mono">
-          Model: {state.settings.geminiModel}
+        <div className="text-[10px] text-charcoal-subtle mt-1 font-mono truncate">
+          AI Mode: {modelDisplay}
         </div>
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex w-64 border-r border-surface-border bg-white flex-col shrink-0 min-h-screen">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Drawer Sidebar */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex" role="dialog" aria-modal="true" aria-label="Mobile Navigation">
+          <div
+            className="fixed inset-0 bg-charcoal/40"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-64 max-w-[80vw] bg-white border-r border-surface-border flex flex-col min-h-screen shadow-xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+    </>
   );
 };

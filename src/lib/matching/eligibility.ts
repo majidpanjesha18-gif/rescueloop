@@ -3,6 +3,63 @@ import { FoodListing, Recipient } from "@/types";
 export interface EligibilityResult {
   isEligible: boolean;
   rejectionReasons: string[];
+  overlapMinutes: number;
+}
+
+/**
+ * Computes total overlapping minutes between the available rescue period
+ * [startMs, endMs] and the recipient's daily operating window [start, end].
+ */
+export function computeCollectionWindowOverlapMinutes(
+  startMs: number,
+  endMs: number,
+  windowStart: string,
+  windowEnd: string,
+  useUtc: boolean
+): number {
+  if (endMs <= startMs) return 0;
+
+  const [startH, startM] = windowStart.split(":").map(Number);
+  const [endH, endM] = windowEnd.split(":").map(Number);
+  if (
+    Number.isNaN(startH) ||
+    Number.isNaN(startM) ||
+    Number.isNaN(endH) ||
+    Number.isNaN(endM)
+  ) {
+    return 0;
+  }
+
+  const startWindowMin = startH * 60 + startM;
+  const endWindowMin = endH * 60 + endM;
+
+  // Iterate day-by-day over the rescue span (cap at 7 days for safety)
+  const dayMs = 24 * 60 * 60 * 1000;
+  const startDate = new Date(startMs);
+  const baseDayMs = useUtc
+    ? Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate())
+    : new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate()).getTime();
+
+  // Start 1 day earlier to cover overnight windows that began yesterday
+  let totalOverlapMs = 0;
+  for (let d = -1; d <= 7; d++) {
+    const dayStart = baseDayMs + d * dayMs;
+    if (dayStart > endMs) break;
+
+    const winStartMs = dayStart + startWindowMin * 60 * 1000;
+    const winEndMs =
+      endWindowMin >= startWindowMin
+        ? dayStart + endWindowMin * 60 * 1000
+        : dayStart + (24 * 60 + endWindowMin) * 60 * 1000;
+
+    const overlapStart = Math.max(startMs, winStartMs);
+    const overlapEnd = Math.min(endMs, winEndMs);
+    if (overlapEnd > overlapStart) {
+      totalOverlapMs += overlapEnd - overlapStart;
+    }
+  }
+
+  return Math.floor(totalOverlapMs / 60000);
 }
 
 /**
@@ -12,7 +69,8 @@ export interface EligibilityResult {
 export function checkRecipientEligibility(
   listing: FoodListing,
   recipient: Recipient,
-  currentSimulatedTime: Date = new Date()
+  currentSimulatedTime: Date = new Date(),
+  minCollectionLeadMinutes: number = 0
 ): EligibilityResult {
   const rejectionReasons: string[] = [];
 
@@ -26,18 +84,30 @@ export function checkRecipientEligibility(
     rejectionReasons.push("Recipient organization is currently marked unavailable for pickups.");
   }
 
-  // 3. Pickup deadline expiration check
+  // 3. Pickup deadline & minimum lead-time check
   const deadlineDate = new Date(listing.safeCollectionDeadline);
-  if (isNaN(deadlineDate.getTime()) || deadlineDate.getTime() <= currentSimulatedTime.getTime()) {
+  const nowMs = currentSimulatedTime.getTime();
+  if (isNaN(deadlineDate.getTime()) || deadlineDate.getTime() <= nowMs) {
     rejectionReasons.push("Food safe collection deadline has already elapsed.");
+  } else if (
+    minCollectionLeadMinutes > 0 &&
+    deadlineDate.getTime() - nowMs < minCollectionLeadMinutes * 60 * 1000
+  ) {
+    rejectionReasons.push(
+      `Insufficient lead time: less than ${minCollectionLeadMinutes} minutes remaining before safe collection deadline.`
+    );
   }
 
-  // 4. Remaining capacity check (avoid over-allocation)
-  const remainingCapacity = recipient.capacityMeals - recipient.currentAllocatedMeals;
-  if (remainingCapacity < listing.quantity) {
-    rejectionReasons.push(
-      `Insufficient capacity: needs ${listing.quantity} meals, but only ${remainingCapacity} available (${recipient.capacityMeals} total, ${recipient.currentAllocatedMeals} already allocated).`
-    );
+  // 4. Listing quantity sanity and remaining capacity check (avoid over-allocation)
+  if (!Number.isFinite(listing.quantity) || listing.quantity <= 0) {
+    rejectionReasons.push("Listing quantity must be greater than zero.");
+  } else {
+    const remainingCapacity = recipient.capacityMeals - recipient.currentAllocatedMeals;
+    if (remainingCapacity < listing.quantity) {
+      rejectionReasons.push(
+        `Insufficient capacity: needs ${listing.quantity} meals, but only ${Math.max(0, remainingCapacity)} available (${recipient.capacityMeals} total, ${recipient.currentAllocatedMeals} already allocated).`
+      );
+    }
   }
 
   // 5. Food category compatibility check
@@ -54,32 +124,41 @@ export function checkRecipientEligibility(
     );
   }
 
-  // 7. Collection window feasibility check
-  // Verify that the collection deadline falls within recipient's operating hours
-  const isUtc = listing.safeCollectionDeadline.endsWith("Z");
-  const deadlineHours = isUtc ? deadlineDate.getUTCHours() : deadlineDate.getHours();
-  const deadlineMinutes = isUtc ? deadlineDate.getUTCMinutes() : deadlineDate.getMinutes();
-  const deadlineTimeMinutes = deadlineHours * 60 + deadlineMinutes;
+  // 7. Dietary compatibility check
+  if (listing.dietaryFlags && listing.dietaryFlags.length > 0) {
+    const hasDietaryOverlap =
+      recipient.dietaryCapabilities &&
+      listing.dietaryFlags.some((flag) => recipient.dietaryCapabilities.includes(flag));
+    if (!hasDietaryOverlap) {
+      rejectionReasons.push(
+        `Dietary incompatibility: Listing flags (${listing.dietaryFlags.join(", ")}) do not match recipient dietary capabilities.`
+      );
+    }
+  }
 
-  const [startH, startM] = recipient.collectionWindow.start.split(":").map(Number);
-  const [endH, endM] = recipient.collectionWindow.end.split(":").map(Number);
-  const startWindowMinutes = startH * 60 + startM;
-  const endWindowMinutes = endH * 60 + endM;
-
-  // Window check: if pickup deadline occurs outside the operating hours
-  if (deadlineTimeMinutes < startWindowMinutes || deadlineTimeMinutes > endWindowMinutes) {
-    rejectionReasons.push(
-      `Collection window mismatch: Deadline is at ${formatTime(deadlineHours, deadlineMinutes)}, outside operating window (${recipient.collectionWindow.start} - ${recipient.collectionWindow.end}).`
+  // 8. Collection window feasibility check (actual interval overlap)
+  let overlapMinutes = 0;
+  if (!isNaN(deadlineDate.getTime()) && deadlineDate.getTime() > nowMs) {
+    const isUtc = listing.safeCollectionDeadline.endsWith("Z");
+    overlapMinutes = computeCollectionWindowOverlapMinutes(
+      nowMs,
+      deadlineDate.getTime(),
+      recipient.collectionWindow.start,
+      recipient.collectionWindow.end,
+      isUtc
     );
+
+    const requiredOverlap = Math.max(1, minCollectionLeadMinutes);
+    if (overlapMinutes < requiredOverlap) {
+      rejectionReasons.push(
+        `Collection window mismatch: No feasible pickup overlap before deadline within operating window (${recipient.collectionWindow.start} - ${recipient.collectionWindow.end}).`
+      );
+    }
   }
 
   return {
     isEligible: rejectionReasons.length === 0,
     rejectionReasons,
+    overlapMinutes,
   };
-}
-
-function formatTime(h: number, m: number): string {
-  const pad = (n: number) => n.toString().padStart(2, "0");
-  return `${pad(h)}:${pad(m)}`;
 }

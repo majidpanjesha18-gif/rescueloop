@@ -23,9 +23,15 @@ export function scoreRecipientMatch(
   listing: FoodListing,
   recipient: Recipient,
   weights: ApplicationWeights = DEFAULT_WEIGHTS,
-  currentSimulatedTime: Date = new Date()
+  currentSimulatedTime: Date = new Date(),
+  minCollectionLeadMinutes: number = 0
 ): MatchResult {
-  const eligibility = checkRecipientEligibility(listing, recipient, currentSimulatedTime);
+  const eligibility = checkRecipientEligibility(
+    listing,
+    recipient,
+    currentSimulatedTime,
+    minCollectionLeadMinutes
+  );
 
   if (!eligibility.isEligible) {
     return {
@@ -46,41 +52,44 @@ export function scoreRecipientMatch(
     };
   }
 
-  // Factor 1: Capacity fit (1.0 = perfect match, penalizes wasting massive capacity on tiny quantity or barely fitting)
+  // Factor 1: Capacity fit (1.0 = optimal ~75% utilization of remaining capacity)
   const remainingCap = recipient.capacityMeals - recipient.currentAllocatedMeals;
-  const ratio = Math.min(1, listing.quantity / remainingCap);
-  // Optimal ratio is around 0.6 to 0.9 (good utilization without capping out completely)
+  const ratio = Math.min(1, listing.quantity / Math.max(1, remainingCap));
   const capacityFit = Math.max(0.1, 1 - Math.abs(ratio - 0.75));
 
   // Factor 2: Route / Distance suitability (0 km = 1.0, 20 km = 0.0)
   const maxDistanceKm = 20;
-  const routeSuitability = Math.max(0, 1 - Math.min(recipient.distanceKm, maxDistanceKm) / maxDistanceKm);
+  const routeSuitability = Math.max(
+    0,
+    1 - Math.min(recipient.distanceKm, maxDistanceKm) / maxDistanceKm
+  );
 
-  // Factor 3: Time urgency (how close is the listing to safe deadline)
+  // Factor 3: Time urgency (higher priority as safe deadline approaches)
   const deadlineMs = new Date(listing.safeCollectionDeadline).getTime();
-  const hoursUntilDeadline = Math.max(0, (deadlineMs - currentSimulatedTime.getTime()) / (1000 * 60 * 60));
-  // If under 4 hours, urgency is maximum (1.0). If 24+ hours, urgency is 0.3
+  const hoursUntilDeadline = Math.max(
+    0,
+    (deadlineMs - currentSimulatedTime.getTime()) / (1000 * 60 * 60)
+  );
   const timeUrgency = Math.min(1, Math.max(0.2, 1 - hoursUntilDeadline / 24));
 
-  // Factor 4: Food compatibility & dietary capability
-  let foodCompatibility = 0.8;
-  if (recipient.acceptedCategories.includes(listing.category)) {
-    foodCompatibility += 0.2;
+  // Factor 4: Food & dietary compatibility (0.6 for verified category/storage + up to 0.4 for dietary match)
+  let foodCompatibility = 1.0;
+  if (listing.dietaryFlags && listing.dietaryFlags.length > 0) {
+    const matchedFlags = listing.dietaryFlags.filter((f) =>
+      recipient.dietaryCapabilities.includes(f)
+    ).length;
+    foodCompatibility = 0.6 + 0.4 * (matchedFlags / listing.dietaryFlags.length);
   }
 
-  // Factor 5: Collection feasibility (margin before recipient window closes)
-  const [endH, endM] = recipient.collectionWindow.end.split(":").map(Number);
-  const deadlineDate = new Date(listing.safeCollectionDeadline);
-  const isUtc = listing.safeCollectionDeadline.endsWith("Z");
-  const deadlineHours = isUtc ? deadlineDate.getUTCHours() : deadlineDate.getHours();
-  const marginHours = Math.max(0, endH - deadlineHours);
-  const collectionFeasibility = Math.min(1, 0.4 + marginHours * 0.2);
+  // Factor 5: Collection feasibility based on exact overlapping operating minutes before deadline
+  const overlapHours = eligibility.overlapMinutes / 60;
+  const collectionFeasibility = Math.min(1, Math.max(0.25, 0.35 + overlapHours * 0.16));
 
   // Factor 6: Grounded reliability score (0-1)
-  // If no history exists, use a neutral baseline (0.5) so new recipients aren't unfairly penalized
+  // If no history exists, use a neutral baseline (0.5) so new recipients aren't penalized
   const recipientReliability =
     recipient.recordedReliabilityScore !== null
-      ? recipient.recordedReliabilityScore
+      ? Math.min(1, Math.max(0, recipient.recordedReliabilityScore))
       : 0.5;
 
   const factors: MatchFactorScore = {
@@ -92,19 +101,28 @@ export function scoreRecipientMatch(
     recipientReliability: roundDec(recipientReliability),
   };
 
-  // Weighted total score (normalized to 100)
+  // Normalize weights dynamically so custom weight configurations always stay in [0, 100]
+  const weightSum =
+    weights.feasibility +
+    weights.capacity +
+    weights.route +
+    weights.urgency +
+    weights.compatibility +
+    weights.reliability;
+  const norm = weightSum > 0 ? weightSum : 1;
+
   const weightedSum =
-    factors.collectionFeasibility * weights.feasibility +
-    factors.capacityFit * weights.capacity +
-    factors.routeSuitability * weights.route +
-    factors.timeUrgency * weights.urgency +
-    factors.foodCompatibility * weights.compatibility +
-    factors.recipientReliability * weights.reliability;
+    (factors.collectionFeasibility * weights.feasibility +
+      factors.capacityFit * weights.capacity +
+      factors.routeSuitability * weights.route +
+      factors.timeUrgency * weights.urgency +
+      factors.foodCompatibility * weights.compatibility +
+      factors.recipientReliability * weights.reliability) /
+    norm;
 
   const totalScore = Math.min(100, Math.max(0, Math.round(weightedSum * 100)));
 
-  // Generate transparent human-readable explanation
-  const reasoning = generateScoreExplanation(recipient, factors, totalScore);
+  const reasoning = generateScoreExplanation(recipient, factors, totalScore, eligibility.overlapMinutes);
 
   return {
     recipientId: recipient.id,
@@ -125,28 +143,25 @@ export function rankRecipientsForListing(
   listing: FoodListing,
   recipients: Recipient[],
   weights: ApplicationWeights = DEFAULT_WEIGHTS,
-  currentSimulatedTime: Date = new Date()
+  currentSimulatedTime: Date = new Date(),
+  minCollectionLeadMinutes: number = 0
 ): { eligibleMatches: MatchResult[]; ineligibleMatches: MatchResult[] } {
   const scored = recipients.map((r) =>
-    scoreRecipientMatch(listing, r, weights, currentSimulatedTime)
+    scoreRecipientMatch(listing, r, weights, currentSimulatedTime, minCollectionLeadMinutes)
   );
 
   const eligibleMatches = scored
     .filter((s) => s.isEligible)
     .sort((a, b) => {
-      // 1. Primary: totalScore descending
       if (b.totalScore !== a.totalScore) {
         return b.totalScore - a.totalScore;
       }
-      // 2. Tie-break: capacityFit
       if (b.factors.capacityFit !== a.factors.capacityFit) {
         return b.factors.capacityFit - a.factors.capacityFit;
       }
-      // 3. Tie-break: routeSuitability
       if (b.factors.routeSuitability !== a.factors.routeSuitability) {
         return b.factors.routeSuitability - a.factors.routeSuitability;
       }
-      // 4. Stable tie-break: alphabetical recipient ID
       return a.recipientId.localeCompare(b.recipientId);
     });
 
@@ -158,13 +173,16 @@ export function rankRecipientsForListing(
 function generateScoreExplanation(
   recipient: Recipient,
   factors: MatchFactorScore,
-  score: number
+  score: number,
+  overlapMinutes: number
 ): string {
   const highlights: string[] = [];
   if (factors.capacityFit >= 0.8) highlights.push("optimal meal capacity fit");
   if (factors.routeSuitability >= 0.8) highlights.push(`short transit distance (${recipient.distanceKm} km)`);
-  if (factors.collectionFeasibility >= 0.8) highlights.push("ample collection window margin");
-  if (factors.recipientReliability >= 0.85) highlights.push("proven verified completion track record");
+  if (factors.collectionFeasibility >= 0.8) {
+    highlights.push(`${Math.round((overlapMinutes / 60) * 10) / 10}h collection window overlap`);
+  }
+  if (factors.recipientReliability >= 0.85) highlights.push("verified completion track record");
 
   const highlightText = highlights.length > 0 ? highlights.join(", ") : "meets standard delivery requirements";
   return `Score ${score}/100 based on ${highlightText}.`;

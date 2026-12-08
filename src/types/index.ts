@@ -207,7 +207,6 @@ export interface ApplicationWeights {
 }
 
 export interface ApplicationSettings {
-  geminiApiKey?: string;
   geminiModel: string;
   weights: ApplicationWeights;
   minCollectionLeadMinutes: number;

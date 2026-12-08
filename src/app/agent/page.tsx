@@ -33,15 +33,22 @@ export default function AgentControlCenterPage() {
   } = useApp();
 
   const [isRunning, setIsRunning] = useState(false);
+  const [isBriefingLoading, setIsBriefingLoading] = useState(false);
+  const [briefing, setBriefing] = useState<{
+    operationalStatus: "nominal" | "elevated_risk" | "critical";
+    headline: string;
+    priorityActions: string[];
+    bottleneckWatch: string;
+    source: "gemini" | "deterministic";
+    model?: string;
+  } | null>(null);
   const [isRejectionModalOpen, setIsRejectionModalOpen] = useState(false);
   const [notification, setNotification] = useState<{
-    type: "success" | "warning" | "info";
+    type: "success" | "warning" | "info" | "error";
     text: string;
   } | null>(null);
 
   const pendingPlans = state.proposedPlans.filter((p) => p.status === "pending_approval");
-  const approvedPlans = state.proposedPlans.filter((p) => p.status === "approved");
-  const latestRun = state.agentRuns[0];
 
   const handleRunAgent = () => {
     setIsRunning(true);
@@ -53,11 +60,66 @@ export default function AgentControlCenterPage() {
         type: "success",
         text: "Agent matching completed. New plans generated and awaiting coordinator approval.",
       });
-    }, 500);
+    }, 400);
+  };
+
+  const handleGenerateBriefing = async () => {
+    setIsBriefingLoading(true);
+    try {
+      const nowMs = Date.now();
+      const urgentListings = state.listings
+        .filter((l) => l.status === "available")
+        .map((l) => ({
+          title: l.title,
+          quantity: l.quantity,
+          storageRequirement: l.storageRequirement,
+          hoursRemaining: Math.max(
+            0,
+            (new Date(l.safeCollectionDeadline).getTime() - nowMs) / (1000 * 60 * 60)
+          ),
+        }))
+        .slice(0, 15);
+
+      const res = await fetch("/api/gemini/briefing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          urgentListings,
+          activeMissionsCount: state.missions.filter((m) =>
+            ["approved", "pickup_confirmed"].includes(m.status)
+          ).length,
+          pendingPlansCount: pendingPlans.length,
+          recentRejectionsCount: state.missions.filter((m) =>
+            ["rejected", "needs_reassignment"].includes(m.status)
+          ).length,
+          availableRecipientsCount: state.recipients.filter(
+            (r) => r.isVerified && r.isAvailable
+          ).length,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setBriefing(data);
+      }
+    } catch {
+      setNotification({
+        type: "warning",
+        text: "Operational briefing service unavailable.",
+      });
+    } finally {
+      setIsBriefingLoading(false);
+    }
   };
 
   const handleApprove = (planId: string) => {
-    approvePlan(planId);
+    const res = approvePlan(planId);
+    if (!res.success) {
+      setNotification({
+        type: "error",
+        text: res.error || "Unable to approve rescue plan.",
+      });
+      return;
+    }
     setNotification({
       type: "success",
       text: "Rescue plan approved! Active mission created and food quantity reserved.",
@@ -96,7 +158,17 @@ export default function AgentControlCenterPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleGenerateBriefing}
+            disabled={isBriefingLoading}
+            icon={<Sparkles className={`w-3.5 h-3.5 text-forest-700 ${isBriefingLoading ? "animate-spin" : ""}`} />}
+          >
+            {isBriefingLoading ? "Briefing..." : "Risk Briefing"}
+          </Button>
+
           <Button
             variant="outline"
             size="sm"
@@ -121,9 +193,13 @@ export default function AgentControlCenterPage() {
       {/* Action Notification Alert */}
       {notification && (
         <div
+          role="status"
+          aria-live="polite"
           className={`p-3.5 rounded-xl border text-xs flex items-center justify-between transition-all animate-fadeIn ${
             notification.type === "success"
               ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : notification.type === "error"
+              ? "bg-rose-50 border-rose-200 text-rose-900"
               : notification.type === "warning"
               ? "bg-amber-50 border-amber-200 text-amber-900"
               : "bg-blue-50 border-blue-200 text-blue-900"
@@ -131,19 +207,61 @@ export default function AgentControlCenterPage() {
         >
           <div className="flex items-center gap-2">
             {notification.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
             )}
             <span className="font-medium">{notification.text}</span>
           </div>
           <button
+            type="button"
             onClick={() => setNotification(null)}
-            className="text-[11px] underline opacity-70 hover:opacity-100"
+            aria-label="Dismiss notification"
+            className="text-[11px] underline opacity-80 hover:opacity-100"
           >
             Dismiss
           </button>
         </div>
+      )}
+
+      {/* Operational Risk Briefing Card */}
+      {briefing && (
+        <section
+          aria-label="Operational Risk Briefing"
+          className="p-4 rounded-xl bg-white border border-forest-200 shadow-xs space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-forest-800" aria-hidden="true" />
+              <h3 className="text-sm font-bold text-forest-950">Operational Risk Briefing</h3>
+              <Badge
+                variant={
+                  briefing.operationalStatus === "critical"
+                    ? "danger"
+                    : briefing.operationalStatus === "elevated_risk"
+                    ? "warning"
+                    : "success"
+                }
+              >
+                {briefing.operationalStatus.replace("_", " ").toUpperCase()}
+              </Badge>
+            </div>
+            <Badge variant={briefing.source === "gemini" ? "lime" : "forest"}>
+              {briefing.source === "gemini"
+                ? `Google Gemini (${briefing.model || "AI"})`
+                : "Deterministic Risk Analysis"}
+            </Badge>
+          </div>
+          <p className="text-xs font-medium text-charcoal">{briefing.headline}</p>
+          <ul className="list-disc pl-5 text-xs text-charcoal-muted space-y-1">
+            {briefing.priorityActions.map((act, i) => (
+              <li key={i}>{act}</li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-forest-900 bg-forest-50 px-3 py-1.5 rounded-lg">
+            <strong>Bottleneck Watch:</strong> {briefing.bottleneckWatch}
+          </p>
+        </section>
       )}
 
       {/* Agent Status KPI Banner */}

@@ -32,6 +32,7 @@ export default function RescueMissionsPage() {
   const [selectedMissionForHistory, setSelectedMissionForHistory] = useState<RescueMission | null>(null);
   const [isRejectionModalOpen, setIsRejectionModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [recoveryBanner, setRecoveryBanner] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
 
   const filteredMissions = state.missions.filter((m) => {
@@ -117,9 +118,18 @@ export default function RescueMissionsPage() {
       </div>
 
       {actionError && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between">
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between">
           <span>{actionError}</span>
-          <button onClick={() => setActionError(null)} className="underline font-medium">
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" className="underline font-medium">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {recoveryBanner && (
+        <div role="status" aria-live="polite" className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between">
+          <span>{recoveryBanner}</span>
+          <button type="button" onClick={() => setRecoveryBanner(null)} aria-label="Dismiss recovery notice" className="underline font-medium">
             Dismiss
           </button>
         </div>
@@ -128,8 +138,11 @@ export default function RescueMissionsPage() {
       {/* Filter Toolbar */}
       <div className="flex items-center justify-between p-3 rounded-xl bg-white border border-surface-border">
         <div className="flex items-center gap-2">
-          <span className="text-xs text-charcoal-muted font-medium">Status Filter:</span>
+          <label htmlFor="missions-status-filter" className="text-xs text-charcoal-muted font-medium">
+            Status Filter:
+          </label>
           <select
+            id="missions-status-filter"
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
             className="px-2.5 py-1 text-xs border border-surface-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-forest-800"
@@ -254,11 +267,13 @@ export default function RescueMissionsPage() {
 
                           {/* History Inspector */}
                           <button
+                            type="button"
                             onClick={() => setSelectedMissionForHistory(mission)}
                             className="p-1.5 text-charcoal-subtle hover:text-charcoal hover:bg-surface-muted rounded-md transition-colors"
                             title="View Full History"
+                            aria-label={`View full custody history for mission ${mission.id}`}
                           >
-                            <History className="w-3.5 h-3.5" />
+                            <History className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </td>
@@ -310,7 +325,8 @@ export default function RescueMissionsPage() {
         onClose={() => setIsRejectionModalOpen(false)}
         missions={state.missions}
         onSimulate={(missionId, reason) => {
-          simulateRecipientRejection(missionId, reason);
+          const msg = simulateRecipientRejection(missionId, reason);
+          setRecoveryBanner(msg);
         }}
       />
     </div>

@@ -1,4 +1,5 @@
 import { AppState, MissionStatus } from "@/types";
+import { estimateSurplus } from "../forecasting/engine";
 
 export interface AnalyticsMetrics {
   totalEstimatedSurplusMeals: number;
@@ -19,21 +20,26 @@ export interface AnalyticsMetrics {
 
 export function computeAnalytics(state: AppState, simulatedNow: Date = new Date()): AnalyticsMetrics {
   const { listings, missions, salesHistory } = state;
+  const nowMs = simulatedNow.getTime();
 
-  // 1. Total Estimated Surplus from available listings
+  // 1. Total Estimated Surplus from non-expired available listings
   const unassignedSurplusMeals = listings
-    .filter((l) => l.status === "available")
+    .filter((l) => {
+      if (l.status !== "available") return false;
+      const dl = new Date(l.safeCollectionDeadline).getTime();
+      return !Number.isNaN(dl) && dl > nowMs;
+    })
     .reduce((sum, l) => sum + l.quantity, 0);
 
   const totalEstimatedSurplusMeals = listings.reduce((sum, l) => sum + l.quantity, 0);
 
   // 2. Meals currently at risk (available listings expiring within 12 hours)
-  const twelveHoursFromNow = simulatedNow.getTime() + 12 * 60 * 60 * 1000;
+  const twelveHoursFromNow = nowMs + 12 * 60 * 60 * 1000;
   const mealsAtRisk = listings
     .filter((l) => {
       if (l.status !== "available") return false;
       const dl = new Date(l.safeCollectionDeadline).getTime();
-      return dl > simulatedNow.getTime() && dl <= twelveHoursFromNow;
+      return dl > nowMs && dl <= twelveHoursFromNow;
     })
     .reduce((sum, l) => sum + l.quantity, 0);
 
@@ -51,7 +57,7 @@ export function computeAnalytics(state: AppState, simulatedNow: Date = new Date(
     0
   );
 
-  // 5. Completion rate grounded in finished missions (delivered vs rejected/cancelled)
+  // 5. Completion rate grounded in finished missions (delivered vs rejected/cancelled/expired/reassignment)
   const terminalMissions = missions.filter((m) =>
     ["delivery_confirmed", "rejected", "cancelled", "expired"].includes(m.status)
   );
@@ -69,14 +75,39 @@ export function computeAnalytics(state: AppState, simulatedNow: Date = new Date(
   const foodWasteAvoidedKgEstimated =
     verifiedRescuedMeals > 0 ? Math.round(verifiedRescuedMeals * 0.45 * 10) / 10 : 0;
 
-  // 7. Surplus trends by day from historical sales
+  // 7. Surplus trends aggregated chronologically by date from historical sales (last 7 days)
   const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const surplusByDay = salesHistory.slice(-7).map((s) => ({
-    day: `${dayNames[s.dayOfWeek]} (${s.date.slice(5)})`,
-    prepared: s.mealsPrepared,
-    sold: s.mealsSold,
-    surplus: s.mealsSurplus,
-  }));
+  const dailyAggregates = new Map<
+    string,
+    { date: string; dayOfWeek: number; prepared: number; sold: number; surplus: number }
+  >();
+
+  for (const s of salesHistory) {
+    const existing = dailyAggregates.get(s.date);
+    if (existing) {
+      existing.prepared += s.mealsPrepared;
+      existing.sold += s.mealsSold;
+      existing.surplus += s.mealsSurplus;
+    } else {
+      dailyAggregates.set(s.date, {
+        date: s.date,
+        dayOfWeek: s.dayOfWeek,
+        prepared: s.mealsPrepared,
+        sold: s.mealsSold,
+        surplus: s.mealsSurplus,
+      });
+    }
+  }
+
+  const surplusByDay = Array.from(dailyAggregates.values())
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-7)
+    .map((d) => ({
+      day: `${dayNames[d.dayOfWeek] || "?"} (${d.date.slice(5)})`,
+      prepared: d.prepared,
+      sold: d.sold,
+      surplus: d.surplus,
+    }));
 
   // 8. Outcomes breakdown
   const outcomeStatuses: { status: MissionStatus; label: string }[] = [
@@ -96,18 +127,36 @@ export function computeAnalytics(state: AppState, simulatedNow: Date = new Date(
     count: missions.filter((m) => m.status === status).length,
   }));
 
-  // 9. Forecast accuracy based on historical records where prepared vs sold exists
+  // 9. Walk-forward forecast accuracy using actual estimateSurplus predictions vs recorded mealsSold
   let forecastAccuracyRate: number | null = null;
   let forecastAccuracyFormatted = "Insufficient data";
 
-  if (salesHistory.length >= 3) {
-    // Mean absolute percentage accuracy: 1 - (|predicted - actual| / actual)
-    // For demo history, calculate how close demand was to prepared
-    const errors = salesHistory.map((s) => {
-      const denom = s.mealsSold || 1;
-      return Math.abs(s.mealsPrepared - s.mealsSold) / denom;
-    });
-    const avgError = errors.reduce((a, b) => a + b, 0) / errors.length;
+  const sortedHistory = [...salesHistory].sort((a, b) => a.date.localeCompare(b.date));
+  const walkForwardErrors: number[] = [];
+
+  for (let i = 0; i < sortedHistory.length; i++) {
+    const target = sortedHistory[i];
+    const priorSameCategory = sortedHistory
+      .slice(0, i)
+      .filter((h) => h.category === target.category);
+
+    // Evaluate only when at least 1 prior ground-truth sample exists for the category
+    if (priorSameCategory.length >= 1) {
+      const forecast = estimateSurplus(
+        target.category,
+        target.mealsPrepared,
+        priorSameCategory,
+        target.dayOfWeek
+      );
+      const denom = Math.max(1, target.mealsSold);
+      const ape = Math.abs(forecast.predictedDemandMeals - target.mealsSold) / denom;
+      walkForwardErrors.push(ape);
+    }
+  }
+
+  if (walkForwardErrors.length >= 3) {
+    const avgError =
+      walkForwardErrors.reduce((a, b) => a + b, 0) / walkForwardErrors.length;
     forecastAccuracyRate = Math.max(0, Math.round((1 - Math.min(1, avgError)) * 100));
     forecastAccuracyFormatted = `${forecastAccuracyRate}%`;
   }

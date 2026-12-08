@@ -133,7 +133,11 @@ export default function AnalyticsPage() {
       {isMounted && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Chart 1: Surplus by Day */}
-          <div className="p-5 rounded-xl bg-white border border-surface-border shadow-xs">
+          <div
+            role="region"
+            aria-label="Surplus Production by Day Bar Chart"
+            className="p-5 rounded-xl bg-white border border-surface-border shadow-xs"
+          >
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-sm font-semibold text-charcoal">
@@ -146,6 +150,12 @@ export default function AnalyticsPage() {
               <Badge variant="forest">Historical</Badge>
             </div>
 
+            <p className="sr-only">
+              Historical daily surplus summary:{" "}
+              {metrics.surplusByDay
+                .map((d) => `${d.day}: ${d.sold} sold, ${d.surplus} surplus`)
+                .join("; ")}
+            </p>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart

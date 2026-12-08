@@ -1,11 +1,17 @@
 import { AppState } from "@/types";
 import { getInitialDemoState } from "./demo-data";
+import {
+  ApplicationSettingsSchema,
+  FoodListingSchema,
+  RecipientSchema,
+  RescueMissionSchema,
+} from "../validation/schemas";
 
 const STORAGE_KEY = "rescueloop_app_state_v1";
 
 /**
  * Loads the current application state from localStorage safely.
- * If no stored state exists or stored JSON is invalid, initializes with demo state.
+ * Validates persisted entities against Zod schemas and falls back to demo state if corrupt.
  */
 export function loadAppState(): AppState {
   if (typeof window === "undefined") {
@@ -33,15 +39,44 @@ export function loadAppState(): AppState {
       return fallback;
     }
 
+    const defaults = getInitialDemoState();
+
+    const fallbackTimestamp = new Date().toISOString();
+
+    // Validate each record individually to discard tampered/corrupt entries safely
+    const validListings = parsed.listings
+      .map((item) => FoodListingSchema.safeParse(item))
+      .filter((r) => r.success)
+      .map((r) => ({
+        ...r.data,
+        createdAt: r.data.createdAt ?? fallbackTimestamp,
+        updatedAt: r.data.updatedAt ?? fallbackTimestamp,
+      }));
+
+    const validRecipients = parsed.recipients
+      .map((item) => RecipientSchema.safeParse(item))
+      .filter((r) => r.success)
+      .map((r) => r.data);
+
+    const validMissions = parsed.missions
+      .map((item) => RescueMissionSchema.safeParse(item))
+      .filter((r) => r.success)
+      .map((r) => r.data);
+
+    const validSettingsResult = ApplicationSettingsSchema.safeParse(parsed.settings);
+    const settings = validSettingsResult.success
+      ? validSettingsResult.data
+      : defaults.settings;
+
     return {
-      listings: parsed.listings || [],
-      recipients: parsed.recipients || [],
-      salesHistory: parsed.salesHistory || [],
-      missions: parsed.missions || [],
-      proposedPlans: parsed.proposedPlans || [],
-      agentRuns: parsed.agentRuns || [],
-      traceEvents: parsed.traceEvents || [],
-      settings: parsed.settings || getInitialDemoState().settings,
+      listings: validListings,
+      recipients: validRecipients,
+      salesHistory: Array.isArray(parsed.salesHistory) ? parsed.salesHistory : defaults.salesHistory,
+      missions: validMissions,
+      proposedPlans: Array.isArray(parsed.proposedPlans) ? parsed.proposedPlans : [],
+      agentRuns: Array.isArray(parsed.agentRuns) ? parsed.agentRuns : [],
+      traceEvents: Array.isArray(parsed.traceEvents) ? parsed.traceEvents : [],
+      settings,
     };
   } catch (err) {
     console.error("Failed to load state from localStorage:", err);

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FoodCategory, FoodListing, StorageRequirement } from "@/types";
+import { DietaryType, FoodCategory, FoodListing, StorageRequirement } from "@/types";
 import { ListingFormData } from "@/types/forms";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
@@ -11,6 +11,23 @@ interface ListingModalProps {
   onClose: () => void;
   onSave: (data: ListingFormData) => void;
   initialData?: FoodListing | null;
+}
+
+const ALL_DIETARY_FLAGS: DietaryType[] = [
+  "vegetarian",
+  "vegan",
+  "halal",
+  "kosher",
+  "gluten_free",
+  "dairy_free",
+  "nut_free",
+];
+
+function toLocalDateTimeInput(dateInput: Date | string): string {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  if (Number.isNaN(d.getTime())) return "";
+  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
 }
 
 export const ListingModal: React.FC<ListingModalProps> = ({
@@ -25,6 +42,7 @@ export const ListingModal: React.FC<ListingModalProps> = ({
   const [quantity, setQuantity] = useState<number>(30);
   const [unit, setUnit] = useState("meals");
   const [storageRequirement, setStorageRequirement] = useState<StorageRequirement>("refrigerated");
+  const [dietaryFlags, setDietaryFlags] = useState<DietaryType[]>(["vegetarian"]);
   const [safeCollectionDeadline, setSafeCollectionDeadline] = useState("");
   const [preparationTime, setPreparationTime] = useState("");
   const [donorName, setDonorName] = useState("");
@@ -41,12 +59,9 @@ export const ListingModal: React.FC<ListingModalProps> = ({
       setQuantity(initialData.quantity);
       setUnit(initialData.unit);
       setStorageRequirement(initialData.storageRequirement);
-      setSafeCollectionDeadline(
-        new Date(initialData.safeCollectionDeadline).toISOString().slice(0, 16)
-      );
-      setPreparationTime(
-        new Date(initialData.preparationTime).toISOString().slice(0, 16)
-      );
+      setDietaryFlags(initialData.dietaryFlags || []);
+      setSafeCollectionDeadline(toLocalDateTimeInput(initialData.safeCollectionDeadline));
+      setPreparationTime(toLocalDateTimeInput(initialData.preparationTime));
       setDonorName(initialData.donorName);
       setPickupAddress(initialData.pickupLocation.address);
       setPickupPhone(initialData.pickupLocation.contactPhone);
@@ -60,8 +75,9 @@ export const ListingModal: React.FC<ListingModalProps> = ({
       setQuantity(30);
       setUnit("meals");
       setStorageRequirement("refrigerated");
-      setPreparationTime(now.toISOString().slice(0, 16));
-      setSafeCollectionDeadline(in6h.toISOString().slice(0, 16));
+      setDietaryFlags(["vegetarian"]);
+      setPreparationTime(toLocalDateTimeInput(now));
+      setSafeCollectionDeadline(toLocalDateTimeInput(in6h));
       setDonorName("Metro Kitchen");
       setPickupAddress("500 Market St");
       setPickupPhone("555-0100");
@@ -70,22 +86,34 @@ export const ListingModal: React.FC<ListingModalProps> = ({
     setError(null);
   }, [initialData, isOpen]);
 
+  const toggleDietary = (flag: DietaryType) => {
+    setDietaryFlags((prev) =>
+      prev.includes(flag) ? prev.filter((f) => f !== flag) : [...prev, flag]
+    );
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) {
-      setError("Please provide a descriptive title.");
+    if (title.trim().length < 2) {
+      setError("Please provide a descriptive title (at least 2 characters).");
       return;
     }
-    if (quantity <= 0) {
-      setError("Quantity must be greater than 0.");
+    if (!Number.isInteger(Number(quantity)) || Number(quantity) <= 0) {
+      setError("Quantity must be a positive whole number.");
       return;
     }
     if (!safeCollectionDeadline) {
       setError("Safe collection deadline is strictly required for food safety.");
       return;
     }
-    if (new Date(safeCollectionDeadline).getTime() <= Date.now()) {
+    const deadlineMs = new Date(safeCollectionDeadline).getTime();
+    if (Number.isNaN(deadlineMs) || deadlineMs <= Date.now()) {
       setError("Collection deadline must be in the future.");
+      return;
+    }
+    const prepMs = new Date(preparationTime || Date.now()).getTime();
+    if (!Number.isNaN(prepMs) && prepMs > deadlineMs) {
+      setError("Preparation time cannot be later than safe collection deadline.");
       return;
     }
 
@@ -105,7 +133,7 @@ export const ListingModal: React.FC<ListingModalProps> = ({
         contactPhone: pickupPhone.trim() || "555-0000",
       },
       status: initialData ? initialData.status : "available",
-      dietaryFlags: initialData?.dietaryFlags || ["vegetarian"],
+      dietaryFlags,
       safetyNotes: safetyNotes.trim(),
     });
 
@@ -272,6 +300,29 @@ export const ListingModal: React.FC<ListingModalProps> = ({
               placeholder="555-0100"
               className="w-full px-3 py-2 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-1 focus:ring-forest-800"
             />
+          </div>
+        </div>
+
+        <div>
+          <span className="block text-xs font-semibold text-charcoal mb-1.5">
+            Dietary Attributes &amp; Certifications
+          </span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Dietary flags">
+            {ALL_DIETARY_FLAGS.map((flag) => (
+              <button
+                type="button"
+                key={flag}
+                onClick={() => toggleDietary(flag)}
+                aria-pressed={dietaryFlags.includes(flag)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                  dietaryFlags.includes(flag)
+                    ? "bg-forest-800 text-lime-accent border-forest-800 font-semibold"
+                    : "bg-surface-muted text-charcoal border-surface-border hover:bg-forest-50"
+                }`}
+              >
+                {flag.replace("_", " ")}
+              </button>
+            ))}
           </div>
         </div>
 

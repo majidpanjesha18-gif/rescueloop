@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { RescueMission } from "@/types";
 import { Modal } from "../ui/Modal";
@@ -19,21 +19,31 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
   missions,
   onSimulate,
 }) => {
-  const eligibleMissions = missions.filter((m) =>
-    ["approved", "pickup_confirmed"].includes(m.status)
+  const eligibleMissions = useMemo(
+    () => missions.filter((m) => ["approved", "pickup_confirmed"].includes(m.status)),
+    [missions]
   );
 
-  const [selectedMissionId, setSelectedMissionId] = useState<string>(
-    eligibleMissions[0]?.id || ""
-  );
+  const [selectedMissionId, setSelectedMissionId] = useState<string>("");
   const [reason, setReason] = useState(
     "Emergency maintenance: walk-in refrigeration compressor offline."
   );
 
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedMissionId((prev) =>
+        eligibleMissions.some((m) => m.id === prev)
+          ? prev
+          : eligibleMissions[0]?.id || ""
+      );
+    }
+  }, [isOpen, eligibleMissions]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedMissionId) return;
-    onSimulate(selectedMissionId, reason);
+    const targetId = selectedMissionId || eligibleMissions[0]?.id;
+    if (!targetId) return;
+    onSimulate(targetId, reason.trim() || "Recipient declined pickup");
     onClose();
   };
 
@@ -47,7 +57,7 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
           <div>
             <p className="font-semibold">Simulated Failure Scenario</p>
             <p className="mt-0.5 text-amber-800">
@@ -63,11 +73,15 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
         ) : (
           <>
             <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
+              <label
+                htmlFor="sim-target-mission"
+                className="block text-xs font-semibold text-charcoal mb-1"
+              >
                 Target Active Mission *
               </label>
               <select
-                value={selectedMissionId || eligibleMissions[0]?.id}
+                id="sim-target-mission"
+                value={selectedMissionId || eligibleMissions[0]?.id || ""}
                 onChange={(e) => setSelectedMissionId(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-surface-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-forest-800"
               >
@@ -80,10 +94,14 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-charcoal mb-1">
+              <label
+                htmlFor="sim-reason-preset"
+                className="block text-xs font-semibold text-charcoal mb-1"
+              >
                 Recipient Rejection Reason *
               </label>
               <select
+                id="sim-reason-preset"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 className="w-full px-3 py-2 text-xs border border-surface-border rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-forest-800 mb-2"
@@ -101,7 +119,11 @@ export const SimulateRejectionModal: React.FC<SimulateRejectionModalProps> = ({
                   Regulatory: Facility inspection in progress
                 </option>
               </select>
+              <label htmlFor="sim-reason-custom" className="sr-only">
+                Custom rejection reason
+              </label>
               <input
+                id="sim-reason-custom"
                 type="text"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}

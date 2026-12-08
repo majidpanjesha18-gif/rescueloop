@@ -10,7 +10,7 @@ export interface TransitionResult {
 const ALLOWED_TRANSITIONS: Record<MissionStatus, MissionStatus[]> = {
   proposed: ["approved", "rejected", "cancelled", "expired"],
   approved: ["pickup_confirmed", "rejected", "needs_reassignment", "cancelled", "expired"],
-  pickup_confirmed: ["delivery_confirmed", "cancelled", "expired"],
+  pickup_confirmed: ["delivery_confirmed", "rejected", "needs_reassignment", "cancelled", "expired"],
   delivery_confirmed: [], // Terminal verified state
   rejected: ["needs_reassignment", "cancelled"],
   needs_reassignment: ["proposed", "cancelled", "expired"],
@@ -29,6 +29,13 @@ export function transitionMissionState(
   actor: 'agent' | 'user' | 'recipient' | 'system' = 'user',
   rejectionReason?: string
 ): TransitionResult {
+  if (mission.status === nextStatus) {
+    return {
+      success: false,
+      error: `Duplicate transition blocked: Mission is already in '${mission.status}' status.`,
+    };
+  }
+
   const allowed = ALLOWED_TRANSITIONS[mission.status];
 
   // Specific rule: Cannot confirm delivery before pickup

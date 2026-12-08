@@ -224,20 +224,21 @@ export function getInitialDemoState(): AppState {
   ];
 
   // 14 days of realistic historical sales records for transparent forecasting
+  // Note: dayOfWeek matches actual calendar day (2026-10-10 = Saturday = 6)
   const demoSalesHistory: HistoricalSalesRecord[] = [
-    { id: "sale_01", date: "2026-10-10", dayOfWeek: 5, category: "prepared_meals", mealsPrepared: 60, mealsSold: 50, mealsSurplus: 10 },
-    { id: "sale_02", date: "2026-10-11", dayOfWeek: 6, category: "prepared_meals", mealsPrepared: 75, mealsSold: 65, mealsSurplus: 10 },
-    { id: "sale_03", date: "2026-10-12", dayOfWeek: 0, category: "prepared_meals", mealsPrepared: 40, mealsSold: 35, mealsSurplus: 5 },
-    { id: "sale_04", date: "2026-10-13", dayOfWeek: 1, category: "prepared_meals", mealsPrepared: 50, mealsSold: 42, mealsSurplus: 8 },
-    { id: "sale_05", date: "2026-10-14", dayOfWeek: 2, category: "prepared_meals", mealsPrepared: 55, mealsSold: 46, mealsSurplus: 9 },
-    { id: "sale_06", date: "2026-10-15", dayOfWeek: 3, category: "prepared_meals", mealsPrepared: 58, mealsSold: 49, mealsSurplus: 9 },
-    { id: "sale_07", date: "2026-10-16", dayOfWeek: 4, category: "prepared_meals", mealsPrepared: 62, mealsSold: 52, mealsSurplus: 10 },
-    { id: "sale_08", date: "2026-10-17", dayOfWeek: 5, category: "prepared_meals", mealsPrepared: 68, mealsSold: 56, mealsSurplus: 12 },
-    { id: "sale_09", date: "2026-10-18", dayOfWeek: 6, category: "prepared_meals", mealsPrepared: 80, mealsSold: 70, mealsSurplus: 10 },
-    { id: "sale_10", date: "2026-10-19", dayOfWeek: 0, category: "prepared_meals", mealsPrepared: 45, mealsSold: 38, mealsSurplus: 7 },
-    { id: "sale_11", date: "2026-10-20", dayOfWeek: 1, category: "bakery", mealsPrepared: 70, mealsSold: 58, mealsSurplus: 12 },
-    { id: "sale_12", date: "2026-10-21", dayOfWeek: 2, category: "bakery", mealsPrepared: 65, mealsSold: 54, mealsSurplus: 11 },
-    { id: "sale_13", date: "2026-10-22", dayOfWeek: 3, category: "bakery", mealsPrepared: 72, mealsSold: 60, mealsSurplus: 12 },
+    { id: "sale_01", date: "2026-10-10", dayOfWeek: 6, category: "prepared_meals", mealsPrepared: 60, mealsSold: 50, mealsSurplus: 10 },
+    { id: "sale_02", date: "2026-10-11", dayOfWeek: 0, category: "prepared_meals", mealsPrepared: 75, mealsSold: 65, mealsSurplus: 10 },
+    { id: "sale_03", date: "2026-10-12", dayOfWeek: 1, category: "prepared_meals", mealsPrepared: 40, mealsSold: 35, mealsSurplus: 5 },
+    { id: "sale_04", date: "2026-10-13", dayOfWeek: 2, category: "prepared_meals", mealsPrepared: 50, mealsSold: 42, mealsSurplus: 8 },
+    { id: "sale_05", date: "2026-10-14", dayOfWeek: 3, category: "prepared_meals", mealsPrepared: 55, mealsSold: 46, mealsSurplus: 9 },
+    { id: "sale_06", date: "2026-10-15", dayOfWeek: 4, category: "prepared_meals", mealsPrepared: 58, mealsSold: 49, mealsSurplus: 9 },
+    { id: "sale_07", date: "2026-10-16", dayOfWeek: 5, category: "prepared_meals", mealsPrepared: 62, mealsSold: 52, mealsSurplus: 10 },
+    { id: "sale_08", date: "2026-10-17", dayOfWeek: 6, category: "prepared_meals", mealsPrepared: 68, mealsSold: 56, mealsSurplus: 12 },
+    { id: "sale_09", date: "2026-10-18", dayOfWeek: 0, category: "prepared_meals", mealsPrepared: 80, mealsSold: 70, mealsSurplus: 10 },
+    { id: "sale_10", date: "2026-10-19", dayOfWeek: 1, category: "prepared_meals", mealsPrepared: 45, mealsSold: 38, mealsSurplus: 7 },
+    { id: "sale_11", date: "2026-10-20", dayOfWeek: 2, category: "bakery", mealsPrepared: 70, mealsSold: 58, mealsSurplus: 12 },
+    { id: "sale_12", date: "2026-10-21", dayOfWeek: 3, category: "bakery", mealsPrepared: 65, mealsSold: 54, mealsSurplus: 11 },
+    { id: "sale_13", date: "2026-10-22", dayOfWeek: 4, category: "bakery", mealsPrepared: 72, mealsSold: 60, mealsSurplus: 12 },
   ];
 
   // Seed with one verified completed mission from yesterday to showcase grounded analytics

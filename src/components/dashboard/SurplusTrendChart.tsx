@@ -58,6 +58,13 @@ const SurplusTrendChartComponent: React.FC<SurplusTrendChartProps> = ({ metrics 
         </span>
       </div>
 
+      <p className="sr-only">
+        Surplus trend summary:{" "}
+        {data
+          .map((d) => `${d.day}: ${d.prepared} prepared, ${d.sold} sold, ${d.surplus} surplus`)
+          .join("; ")}
+      </p>
+
       <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart

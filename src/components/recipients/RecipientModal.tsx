@@ -1,10 +1,17 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { FoodCategory, Recipient, RecipientType, StorageRequirement } from "@/types";
+import {
+  DietaryType,
+  FoodCategory,
+  Recipient,
+  RecipientType,
+  StorageRequirement,
+} from "@/types";
 import { RecipientFormData } from "@/types/forms";
 import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
+import { MapPin } from "lucide-react";
 
 interface RecipientModalProps {
   isOpen: boolean;
@@ -12,6 +19,16 @@ interface RecipientModalProps {
   onSave: (data: RecipientFormData) => void;
   initialData?: Recipient | null;
 }
+
+const ALL_DIETARY_CAPABILITIES: DietaryType[] = [
+  "vegetarian",
+  "vegan",
+  "halal",
+  "kosher",
+  "gluten_free",
+  "dairy_free",
+  "nut_free",
+];
 
 export const RecipientModal: React.FC<RecipientModalProps> = ({
   isOpen,
@@ -23,6 +40,8 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
   const [type, setType] = useState<RecipientType>("shelter");
   const [address, setAddress] = useState("");
   const [distanceKm, setDistanceKm] = useState(3.5);
+  const [distanceNote, setDistanceNote] = useState<string | null>(null);
+  const [isCalculatingDistance, setIsCalculatingDistance] = useState(false);
   const [capacityMeals, setCapacityMeals] = useState(80);
   const [windowStart, setWindowStart] = useState("08:00");
   const [windowEnd, setWindowEnd] = useState("20:00");
@@ -34,6 +53,9 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
   const [storageCapabilities, setStorageCapabilities] = useState<StorageRequirement[]>([
     "refrigerated",
     "ambient",
+  ]);
+  const [dietaryCapabilities, setDietaryCapabilities] = useState<DietaryType[]>([
+    "vegetarian",
   ]);
   const [contactName, setContactName] = useState("");
   const [phone, setPhone] = useState("");
@@ -52,6 +74,7 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
       setWindowEnd(initialData.collectionWindow.end);
       setAcceptedCategories(initialData.acceptedCategories);
       setStorageCapabilities(initialData.storageCapabilities);
+      setDietaryCapabilities(initialData.dietaryCapabilities || []);
       setContactName(initialData.contactName);
       setPhone(initialData.phone);
       setIsVerified(initialData.isVerified);
@@ -66,11 +89,13 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
       setWindowEnd("20:00");
       setAcceptedCategories(["prepared_meals", "bakery", "produce"]);
       setStorageCapabilities(["refrigerated", "ambient"]);
+      setDietaryCapabilities(["vegetarian"]);
       setContactName("Alex Rivera");
       setPhone("555-0811");
       setIsVerified(true);
       setIsAvailable(true);
     }
+    setDistanceNote(null);
     setError(null);
   }, [initialData, isOpen]);
 
@@ -94,10 +119,50 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
     }
   };
 
+  const toggleDietary = (diet: DietaryType) => {
+    setDietaryCapabilities((prev) =>
+      prev.includes(diet) ? prev.filter((d) => d !== diet) : [...prev, diet]
+    );
+  };
+
+  const handleCalculateDistance = async () => {
+    if (address.trim().length < 3) return;
+    setIsCalculatingDistance(true);
+    setDistanceNote(null);
+    try {
+      const res = await fetch("/api/maps/distance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          originAddress: "412 Elmwood Avenue, Metro District",
+          destinationAddress: address.trim(),
+          fallbackDistanceKm: distanceKm,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setDistanceKm(data.distanceKm);
+        setDistanceNote(
+          data.source === "google_maps"
+            ? `Google Maps verified (${data.durationMinutes ?? "?"} min drive)`
+            : "Google Maps API key not set — manual distance preserved"
+        );
+      }
+    } catch {
+      setDistanceNote("Route lookup unavailable — manual distance preserved");
+    } finally {
+      setIsCalculatingDistance(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      setError("Organization name is required.");
+    if (name.trim().length < 2) {
+      setError("Organization name must be at least 2 characters.");
+      return;
+    }
+    if (address.trim().length < 3) {
+      setError("Facility address is required.");
       return;
     }
     if (capacityMeals <= 0) {
@@ -108,14 +173,14 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
     onSave({
       name: name.trim(),
       type,
-      address: address.trim() || "Local Service Area",
-      distanceKm: Number(distanceKm),
+      address: address.trim(),
+      distanceKm: Math.max(0, Number(distanceKm)),
       capacityMeals: Number(capacityMeals),
       currentAllocatedMeals: initialData?.currentAllocatedMeals || 0,
       collectionWindow: { start: windowStart, end: windowEnd },
       acceptedCategories,
       storageCapabilities,
-      dietaryCapabilities: initialData?.dietaryCapabilities || ["vegetarian"],
+      dietaryCapabilities,
       contactName: contactName.trim() || "Operations Lead",
       phone: phone.trim() || "555-0000",
       isVerified,
@@ -159,6 +224,37 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
           />
         </div>
 
+        <div>
+          <label htmlFor="recip-address" className="block text-xs font-semibold text-charcoal mb-1">
+            Facility Address *
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="recip-address"
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="e.g. 230 River Road, Metro District"
+              className="flex-1 px-3 py-2 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-1 focus:ring-forest-800"
+              required
+              aria-required="true"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleCalculateDistance}
+              disabled={isCalculatingDistance}
+              icon={<MapPin className="w-3.5 h-3.5" />}
+            >
+              {isCalculatingDistance ? "Checking..." : "Route Distance"}
+            </Button>
+          </div>
+          {distanceNote && (
+            <p className="text-[11px] text-forest-800 mt-1">{distanceNote}</p>
+          )}
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="recip-type" className="block text-xs font-semibold text-charcoal mb-1">
@@ -196,6 +292,36 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
 
         <div className="grid grid-cols-2 gap-3">
           <div>
+            <label htmlFor="recip-contact" className="block text-xs font-semibold text-charcoal mb-1">
+              Primary Contact Name
+            </label>
+            <input
+              id="recip-contact"
+              type="text"
+              value={contactName}
+              onChange={(e) => setContactName(e.target.value)}
+              placeholder="e.g. Marcus Vance"
+              className="w-full px-3 py-2 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-1 focus:ring-forest-800"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="recip-phone" className="block text-xs font-semibold text-charcoal mb-1">
+              Dispatch Phone
+            </label>
+            <input
+              id="recip-phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="555-4301"
+              className="w-full px-3 py-2 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-1 focus:ring-forest-800"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
             <label htmlFor="recip-capacity" className="block text-xs font-semibold text-charcoal mb-1">
               Intake Capacity (Meals) *
             </label>
@@ -212,9 +338,9 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-charcoal mb-1">
+            <span className="block text-xs font-semibold text-charcoal mb-1">
               Operating Window (Hours)
-            </label>
+            </span>
             <div className="flex items-center gap-2">
               <input
                 type="time"
@@ -237,10 +363,10 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
 
         {/* Accepted Food Categories */}
         <div>
-          <label className="block text-xs font-semibold text-charcoal mb-1.5">
+          <span className="block text-xs font-semibold text-charcoal mb-1.5">
             Accepted Food Categories
-          </label>
-          <div className="flex flex-wrap gap-1.5">
+          </span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Accepted Food Categories">
             {(
               [
                 "prepared_meals",
@@ -270,10 +396,10 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
 
         {/* Storage Capabilities */}
         <div>
-          <label className="block text-xs font-semibold text-charcoal mb-1.5">
+          <span className="block text-xs font-semibold text-charcoal mb-1.5">
             Certified Storage Capabilities
-          </label>
-          <div className="flex flex-wrap gap-1.5">
+          </span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Certified Storage Capabilities">
             {(["ambient", "refrigerated", "frozen", "hot_hold"] as StorageRequirement[]).map(
               (st) => (
                 <button
@@ -294,7 +420,31 @@ export const RecipientModal: React.FC<RecipientModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 pt-1">
+        {/* Dietary Capabilities */}
+        <div>
+          <span className="block text-xs font-semibold text-charcoal mb-1.5">
+            Supported Dietary Profiles
+          </span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Supported Dietary Profiles">
+            {ALL_DIETARY_CAPABILITIES.map((diet) => (
+              <button
+                type="button"
+                key={diet}
+                onClick={() => toggleDietary(diet)}
+                aria-pressed={dietaryCapabilities.includes(diet)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                  dietaryCapabilities.includes(diet)
+                    ? "bg-forest-700 text-white border-forest-700"
+                    : "bg-surface-muted text-charcoal border-surface-border hover:bg-forest-50"
+                }`}
+              >
+                {diet.replace("_", " ")}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           <label className="flex items-center gap-2 text-xs font-medium text-charcoal cursor-pointer">
             <input
               type="checkbox"

@@ -3,17 +3,23 @@
 import React, { useState } from "react";
 import {
   RotateCcw,
-  Sparkles,
   Bot,
   AlertTriangle,
-  CheckCircle2,
-  Bell,
+  Menu,
 } from "lucide-react";
 import { useApp } from "@/lib/persistence/AppContext";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 
-export const Navbar: React.FC = () => {
+interface NavbarProps {
+  onOpenMobileMenu?: () => void;
+  mobileMenuOpen?: boolean;
+}
+
+export const Navbar: React.FC<NavbarProps> = ({
+  onOpenMobileMenu,
+  mobileMenuOpen = false,
+}) => {
   const { state, triggerAgentRun, resetDemoData } = useApp();
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isRunningAgent, setIsRunningAgent] = useState(false);
@@ -25,7 +31,7 @@ export const Navbar: React.FC = () => {
     setTimeout(() => {
       triggerAgentRun();
       setIsRunningAgent(false);
-    }, 400);
+    }, 300);
   };
 
   const handleConfirmReset = () => {
@@ -35,21 +41,32 @@ export const Navbar: React.FC = () => {
 
   return (
     <>
-      <header className="h-16 border-b border-surface-border bg-white px-6 flex items-center justify-between sticky top-0 z-30">
-        <div className="flex items-center gap-3">
-          <span className="text-xs font-semibold px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 rounded-md">
-            Interactive Hackathon Demo Mode
+      <header className="h-16 border-b border-surface-border bg-white px-4 sm:px-6 flex items-center justify-between gap-2 sticky top-0 z-30">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          {onOpenMobileMenu && (
+            <button
+              type="button"
+              onClick={onOpenMobileMenu}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileMenuOpen}
+              className="md:hidden p-2 rounded-lg text-charcoal hover:bg-surface-muted focus:outline-none focus:ring-2 focus:ring-forest-700"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+          <span className="text-[11px] sm:text-xs font-semibold px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 rounded-md truncate">
+            Interactive Demo Mode
           </span>
-          <span className="text-xs text-charcoal-muted hidden sm:inline">
+          <span className="text-xs text-charcoal-muted hidden lg:inline">
             Local simulated state • Safe client-side persistence
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {pendingPlans.length > 0 && (
-            <div className="flex items-center gap-1.5 px-3 py-1 bg-lime-50 border border-lime-300 text-lime-900 rounded-lg text-xs font-medium">
-              <span className="w-2 h-2 rounded-full bg-lime-600 animate-ping"></span>
-              <span>{pendingPlans.length} rescue plan(s) awaiting approval</span>
+            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-lime-50 border border-lime-300 text-lime-900 rounded-lg text-xs font-medium">
+              <span className="w-2 h-2 rounded-full bg-lime-600 animate-ping" aria-hidden="true"></span>
+              <span>{pendingPlans.length} plan(s) awaiting approval</span>
             </div>
           )}
 
@@ -58,8 +75,10 @@ export const Navbar: React.FC = () => {
             size="sm"
             onClick={() => setIsResetModalOpen(true)}
             icon={<RotateCcw className="w-3.5 h-3.5" />}
+            aria-label="Reset demo data"
           >
-            Reset Demo Data
+            <span className="hidden sm:inline">Reset Demo Data</span>
+            <span className="sm:hidden">Reset</span>
           </Button>
 
           <Button
@@ -69,7 +88,7 @@ export const Navbar: React.FC = () => {
             disabled={isRunningAgent}
             icon={<Bot className={`w-4 h-4 ${isRunningAgent ? "animate-spin" : "text-lime-accent"}`} />}
           >
-            {isRunningAgent ? "Agent Analyzing..." : "Run Rescue Agent"}
+            {isRunningAgent ? "Analyzing..." : "Run Rescue Agent"}
           </Button>
         </div>
       </header>
@@ -84,7 +103,7 @@ export const Navbar: React.FC = () => {
       >
         <div className="space-y-4">
           <div className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <p className="font-semibold">Reset to Default Demo State</p>
               <p className="mt-1 text-amber-800">

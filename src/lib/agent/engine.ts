@@ -2,20 +2,33 @@ import {
   AgentRun,
   AgentTraceEvent,
   AppState,
-  FoodListing,
   MissionHistoryEvent,
   ProposedPlan,
-  Recipient,
   RescueMission,
 } from "@/types";
 import { estimateSurplus } from "../forecasting/engine";
+import { checkRecipientEligibility } from "../matching/eligibility";
 import { rankRecipientsForListing } from "../matching/scoring";
 import { transitionMissionState } from "../missions/lifecycle";
+
+export const MAX_RECOVERY_ATTEMPTS = 3;
 
 export interface AgentRunResult {
   updatedState: AppState;
   newPlans: ProposedPlan[];
   runReport: AgentRun;
+}
+
+export interface PlanApprovalResult {
+  updatedState: AppState;
+  success: boolean;
+  error?: string;
+}
+
+let uniqueCounter = 0;
+function makeId(prefix: string): string {
+  uniqueCounter = (uniqueCounter + 1) % 100000;
+  return `${prefix}_${Date.now()}_${uniqueCounter}_${Math.random().toString(36).substring(2, 6)}`;
 }
 
 /**
@@ -30,7 +43,7 @@ export function runRescueAgent(
   currentState: AppState,
   currentSimulatedTime: Date = new Date()
 ): AgentRunResult {
-  const runId = `run_${Date.now()}`;
+  const runId = makeId("run");
   const runStartTime = currentSimulatedTime.toISOString();
   const traceEvents: AgentTraceEvent[] = [];
 
@@ -40,8 +53,8 @@ export function runRescueAgent(
     details: Record<string, unknown> = {}
   ) => {
     traceEvents.push({
-      id: `evt_${Date.now()}_${traceEvents.length}`,
-      timestamp: new Date().toISOString(),
+      id: makeId("evt"),
+      timestamp: currentSimulatedTime.toISOString(),
       type,
       message,
       details,
@@ -69,7 +82,7 @@ export function runRescueAgent(
     if (activeMissionListingIds.has(l.id)) return false;
     if (pendingPlanListingIds.has(l.id)) return false;
     const deadline = new Date(l.safeCollectionDeadline);
-    return deadline.getTime() > currentSimulatedTime.getTime();
+    return !isNaN(deadline.getTime()) && deadline.getTime() > currentSimulatedTime.getTime();
   });
 
   addEvent(
@@ -85,12 +98,14 @@ export function runRescueAgent(
   let totalSurplusEstimated = 0;
   const newPlans: ProposedPlan[] = [];
   const updatedRecipients = [...currentState.recipients];
+  const minLeadMinutes = currentState.settings.minCollectionLeadMinutes ?? 0;
 
   for (const listing of eligibleListings) {
     const forecast = estimateSurplus(
       listing.category,
       listing.quantity,
-      currentState.salesHistory
+      currentState.salesHistory,
+      currentSimulatedTime.getDay()
     );
     totalSurplusEstimated += forecast.estimatedSurplusMeals;
 
@@ -106,7 +121,8 @@ export function runRescueAgent(
       listing,
       updatedRecipients,
       currentState.settings.weights,
-      currentSimulatedTime
+      currentSimulatedTime,
+      minLeadMinutes
     );
 
     addEvent(
@@ -144,7 +160,7 @@ export function runRescueAgent(
       );
 
       const plan: ProposedPlan = {
-        id: `plan_${Date.now()}_${listing.id}`,
+        id: makeId(`plan_${listing.id}`),
         listingId: listing.id,
         listingTitle: listing.title,
         recipientId: topMatch.recipientId,
@@ -157,7 +173,7 @@ export function runRescueAgent(
         explanationSource: "deterministic",
         fallbackRecipients: fallbackMatches,
         status: "pending_approval",
-        createdAt: new Date().toISOString(),
+        createdAt: currentSimulatedTime.toISOString(),
       };
 
       newPlans.push(plan);
@@ -208,44 +224,73 @@ export function runRescueAgent(
 }
 
 /**
- * Approves a proposed rescue plan using O(1) indexed lookups:
- * - Transitions plan status to 'approved'
- * - Creates an official RescueMission in 'approved' status
- * - Reserves listing status to 'reserved'
- * - Allocates capacity on recipient
- * - Logs audit event
+ * Approves a proposed rescue plan with strict validation and returns detailed outcome.
  */
-export function approveRescuePlan(
+export function approveRescuePlanWithResult(
   state: AppState,
   planId: string,
-  userNotes: string = "Approved by coordinator"
-): AppState {
+  userNotes: string = "Approved by coordinator",
+  currentSimulatedTime: Date = new Date()
+): PlanApprovalResult {
   const planIndex = state.proposedPlans.findIndex((p) => p.id === planId);
-  if (planIndex === -1) return state;
+  if (planIndex === -1) {
+    return { updatedState: state, success: false, error: "Proposed plan not found." };
+  }
 
   const plan = state.proposedPlans[planIndex];
-  const now = new Date().toISOString();
+  if (plan.status !== "pending_approval") {
+    return {
+      updatedState: state,
+      success: false,
+      error: `Plan '${plan.id}' is already in '${plan.status}' state and cannot be re-approved.`,
+    };
+  }
 
-  // Fast O(1) Map lookups
   const listingMap = new Map(state.listings.map((l) => [l.id, l]));
   const recipientMap = new Map(state.recipients.map((r) => [r.id, r]));
 
   const listing = listingMap.get(plan.listingId);
   const recipient = recipientMap.get(plan.recipientId);
 
-  if (!listing || !recipient) return state;
+  if (!listing || !recipient) {
+    return {
+      updatedState: state,
+      success: false,
+      error: "Associated food listing or recipient organization no longer exists.",
+    };
+  }
 
   // Prevent double allocation: check if already actively allocated
   const isAlreadyAllocated = state.missions.some(
     (m) => m.listingId === plan.listingId && ["approved", "pickup_confirmed"].includes(m.status)
   );
   if (isAlreadyAllocated) {
-    return state;
+    return {
+      updatedState: state,
+      success: false,
+      error: "Listing is already allocated to an active rescue mission.",
+    };
   }
 
-  const missionId = `msn_${Date.now()}_${listing.id.substring(0, 5)}`;
+  // Re-verify deterministic safety & capacity constraints at approval time
+  const eligibility = checkRecipientEligibility(
+    listing,
+    recipient,
+    currentSimulatedTime,
+    state.settings.minCollectionLeadMinutes ?? 0
+  );
+  if (!eligibility.isEligible) {
+    return {
+      updatedState: state,
+      success: false,
+      error: `Approval blocked by safety/capacity check: ${eligibility.rejectionReasons[0]}`,
+    };
+  }
+
+  const now = currentSimulatedTime.toISOString();
+  const missionId = makeId(`msn_${listing.id.substring(0, 5)}`);
   const initialHistoryEvent: MissionHistoryEvent = {
-    id: `hist_${Date.now()}_1`,
+    id: makeId("hist"),
     timestamp: now,
     fromStatus: "proposed",
     toStatus: "approved",
@@ -277,12 +322,17 @@ export function approveRescuePlan(
       : r
   );
 
-  const updatedPlans = state.proposedPlans.map((p, idx) =>
-    idx === planIndex ? { ...p, status: "approved" as const } : p
-  );
+  // Mark target plan approved and supersede any stale pending plans for the same listing
+  const updatedPlans = state.proposedPlans.map((p, idx) => {
+    if (idx === planIndex) return { ...p, status: "approved" as const };
+    if (p.listingId === plan.listingId && p.status === "pending_approval") {
+      return { ...p, status: "rejected" as const };
+    }
+    return p;
+  });
 
   const approvalTraceEvent: AgentTraceEvent = {
-    id: `evt_${Date.now()}_appr`,
+    id: makeId("evt"),
     timestamp: now,
     type: "PLAN_APPROVED",
     message: `Plan ${plan.id} approved for listing "${plan.listingTitle}" assigned to ${plan.recipientName}.`,
@@ -290,13 +340,28 @@ export function approveRescuePlan(
   };
 
   return {
-    ...state,
-    listings: updatedListings,
-    recipients: updatedRecipients,
-    proposedPlans: updatedPlans,
-    missions: [newMission, ...state.missions],
-    traceEvents: [approvalTraceEvent, ...state.traceEvents],
+    updatedState: {
+      ...state,
+      listings: updatedListings,
+      recipients: updatedRecipients,
+      proposedPlans: updatedPlans,
+      missions: [newMission, ...state.missions],
+      traceEvents: [approvalTraceEvent, ...state.traceEvents],
+    },
+    success: true,
   };
+}
+
+/**
+ * Approves a proposed rescue plan using O(1) indexed lookups.
+ */
+export function approveRescuePlan(
+  state: AppState,
+  planId: string,
+  userNotes: string = "Approved by coordinator",
+  currentSimulatedTime: Date = new Date()
+): AppState {
+  return approveRescuePlanWithResult(state, planId, userNotes, currentSimulatedTime).updatedState;
 }
 
 /**
@@ -308,7 +373,7 @@ export function rejectRescuePlan(
   reason: string = "Declined by dispatcher"
 ): AppState {
   const plan = state.proposedPlans.find((p) => p.id === planId);
-  if (!plan) return state;
+  if (!plan || plan.status !== "pending_approval") return state;
 
   const now = new Date().toISOString();
   const updatedPlans = state.proposedPlans.map((p) =>
@@ -316,7 +381,7 @@ export function rejectRescuePlan(
   );
 
   const traceEvent: AgentTraceEvent = {
-    id: `evt_${Date.now()}_rej`,
+    id: makeId("evt"),
     timestamp: now,
     type: "RUN_COMPLETED",
     message: `Proposed plan ${planId} for "${plan.listingTitle}" was rejected: ${reason}`,
@@ -332,23 +397,58 @@ export function rejectRescuePlan(
 
 /**
  * End-to-End Failure Recovery scenario:
- * 1. Simulates a recipient rejection on an approved mission.
- * 2. Preserves the failed mission and event in history.
+ * 1. Validates mission can transition to 'rejected' and hasn't exceeded max recovery attempts.
+ * 2. Preserves complete chronological state transitions: approved/pickup_confirmed -> rejected -> needs_reassignment.
  * 3. Releases the recipient's allocated capacity and updates their rejection count.
- * 4. Agent triggers recovery to re-evaluate remaining eligible recipients for the listing.
- * 5. If a viable fallback exists, proposes a new alternative plan.
+ * 4. Excludes ALL previously rejected/reassigned recipients for this listing (prevents loops).
+ * 5. Agent triggers recovery to re-evaluate remaining eligible recipients for the listing.
+ * 6. If a viable fallback exists, proposes a new alternative plan.
  */
 export function recoverFromRecipientRejection(
   state: AppState,
   missionId: string,
-  rejectionReason: string = "Capacity unexpectedly constrained due to private donation"
+  rejectionReason: string = "Capacity unexpectedly constrained due to private donation",
+  currentSimulatedTime: Date = new Date()
 ): { updatedState: AppState; recoveredPlan?: ProposedPlan; recoveryMessage: string } {
   const mission = state.missions.find((m) => m.id === missionId);
   if (!mission) {
     return { updatedState: state, recoveryMessage: "Mission not found." };
   }
 
-  const now = new Date().toISOString();
+  // Prevent duplicate recovery if another active mission or pending recovery plan already exists for this listing
+  const hasConcurrentAllocation = state.missions.some(
+    (m) =>
+      m.id !== mission.id &&
+      m.listingId === mission.listingId &&
+      ["approved", "pickup_confirmed"].includes(m.status)
+  );
+  const hasPendingPlan = state.proposedPlans.some(
+    (p) => p.listingId === mission.listingId && p.status === "pending_approval"
+  );
+  if (hasConcurrentAllocation || hasPendingPlan) {
+    return {
+      updatedState: state,
+      recoveryMessage: "Recovery skipped: listing already has an active allocation or pending recovery plan.",
+    };
+  }
+
+  // Count prior recovery attempts across all missions for this listing to prevent infinite recovery loops
+  const priorListingRejections = state.missions.filter(
+    (m) =>
+      m.listingId === mission.listingId &&
+      ["rejected", "needs_reassignment"].includes(m.status)
+  ).length;
+
+  if (
+    mission.recoveryAttemptCount >= MAX_RECOVERY_ATTEMPTS ||
+    priorListingRejections >= MAX_RECOVERY_ATTEMPTS
+  ) {
+    return {
+      updatedState: state,
+      recoveryMessage: `Maximum recovery attempts (${MAX_RECOVERY_ATTEMPTS}) reached for this listing. Manual coordinator dispatch required.`,
+    };
+  }
+
   const recipientMap = new Map(state.recipients.map((r) => [r.id, r]));
   const listingMap = new Map(state.listings.map((l) => [l.id, l]));
 
@@ -359,7 +459,8 @@ export function recoverFromRecipientRejection(
     return { updatedState: state, recoveryMessage: "Associated food listing not found." };
   }
 
-  const transition = transitionMissionState(
+  // Step 1: Transition mission -> rejected
+  const rejectedTransition = transitionMissionState(
     mission,
     "rejected",
     `Recipient declined pickup: ${rejectionReason}`,
@@ -367,11 +468,31 @@ export function recoverFromRecipientRejection(
     rejectionReason
   );
 
-  if (!transition.success || !transition.updatedMission) {
-    return { updatedState: state, recoveryMessage: transition.error || "Transition failed." };
+  if (!rejectedTransition.success || !rejectedTransition.updatedMission) {
+    return { updatedState: state, recoveryMessage: rejectedTransition.error || "Transition failed." };
   }
 
-  const updatedMission = transition.updatedMission;
+  // Step 2: Transition rejected -> needs_reassignment via state machine so history stays consistent
+  const reassignmentTransition = transitionMissionState(
+    rejectedTransition.updatedMission,
+    "needs_reassignment",
+    "Autonomous recovery triggered to evaluate alternative certified recipients",
+    "agent"
+  );
+
+  if (!reassignmentTransition.success || !reassignmentTransition.updatedMission) {
+    return {
+      updatedState: state,
+      recoveryMessage: reassignmentTransition.error || "Reassignment transition failed.",
+    };
+  }
+
+  const updatedMission: RescueMission = {
+    ...reassignmentTransition.updatedMission,
+    recoveryAttemptCount: mission.recoveryAttemptCount + 1,
+  };
+
+  const now = currentSimulatedTime.toISOString();
 
   // Release capacity and ground reliability score
   const updatedRecipients = state.recipients.map((r) => {
@@ -395,27 +516,40 @@ export function recoverFromRecipientRejection(
 
   const traceEvents: AgentTraceEvent[] = [
     {
-      id: `evt_${Date.now()}_recip_rej`,
+      id: makeId("evt"),
       timestamp: now,
       type: "RECIPIENT_REJECTED",
       message: `Recipient ${originalRecipient?.name || mission.recipientId} rejected mission ${mission.id}: "${rejectionReason}".`,
       details: { missionId, recipientId: mission.recipientId, rejectionReason },
     },
     {
-      id: `evt_${Date.now()}_recov_start`,
-      timestamp: new Date().toISOString(),
+      id: makeId("evt"),
+      timestamp: now,
       type: "RECOVERY_STARTED",
       message: `Recovery workflow initiated for listing "${listing.title}" (${listing.quantity} meals). Re-evaluating available alternatives...`,
       details: { listingId: listing.id, originalRecipientId: mission.recipientId },
     },
   ];
 
-  // Re-evaluate remaining eligible recipients (excluding the rejecting recipient)
-  const remainingCandidates = updatedRecipients.filter((r) => r.id !== mission.recipientId);
+  // Exclude ALL recipients who previously rejected or failed on this listing
+  const excludedRecipientIds = new Set(
+    state.missions
+      .filter(
+        (m) =>
+          m.listingId === listing.id &&
+          ["rejected", "needs_reassignment"].includes(m.status)
+      )
+      .map((m) => m.recipientId)
+  );
+  excludedRecipientIds.add(mission.recipientId);
+
+  const remainingCandidates = updatedRecipients.filter((r) => !excludedRecipientIds.has(r.id));
   const { eligibleMatches, ineligibleMatches } = rankRecipientsForListing(
     listing,
     remainingCandidates,
-    state.settings.weights
+    state.settings.weights,
+    currentSimulatedTime,
+    state.settings.minCollectionLeadMinutes ?? 0
   );
 
   let recoveredPlan: ProposedPlan | undefined;
@@ -431,7 +565,7 @@ export function recoverFromRecipientRejection(
     }));
 
     recoveredPlan = {
-      id: `plan_${Date.now()}_alt_${listing.id}`,
+      id: makeId(`plan_alt_${listing.id}`),
       listingId: listing.id,
       listingTitle: listing.title,
       recipientId: alternativeTop.recipientId,
@@ -444,12 +578,12 @@ export function recoverFromRecipientRejection(
       explanationSource: "deterministic",
       fallbackRecipients: alternativeFallbacks,
       status: "pending_approval",
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
 
     traceEvents.push({
-      id: `evt_${Date.now()}_alt_prop`,
-      timestamp: new Date().toISOString(),
+      id: makeId("evt"),
+      timestamp: now,
       type: "ALTERNATIVE_PROPOSED",
       message: `Alternative rescue plan proposed: ${alternativeTop.recipientName} (Match Score: ${alternativeTop.totalScore}/100). Awaiting approval.`,
       details: {
@@ -458,26 +592,27 @@ export function recoverFromRecipientRejection(
         score: alternativeTop.totalScore,
       },
     });
-
-    updatedMission.status = "needs_reassignment";
-    updatedMission.recoveryAttemptCount += 1;
   } else {
     traceEvents.push({
-      id: `evt_${Date.now()}_recov_fail`,
-      timestamp: new Date().toISOString(),
+      id: makeId("evt"),
+      timestamp: now,
       type: "RUN_FAILED",
       message: `Recovery exhausted: No remaining eligible recipients found for listing "${listing.title}". Listing returned to available pool for manual dispatch.`,
       details: {
         listingId: listing.id,
+        excludedCount: excludedRecipientIds.size,
         ineligibleCount: ineligibleMatches.length,
         reasons: ineligibleMatches.map((m) => `${m.recipientName}: ${m.rejectionReasons.join(", ")}`),
       },
     });
 
+    const isListingExpired =
+      new Date(listing.safeCollectionDeadline).getTime() <= currentSimulatedTime.getTime();
     updatedListings = state.listings.map((l) =>
-      l.id === listing.id ? { ...l, status: "available" as const, updatedAt: now } : l
+      l.id === listing.id
+        ? { ...l, status: isListingExpired ? ("expired" as const) : ("available" as const), updatedAt: now }
+        : l
     );
-    updatedMission.status = "needs_reassignment";
   }
 
   const updatedMissions = state.missions.map((m) => (m.id === mission.id ? updatedMission : m));
@@ -521,7 +656,7 @@ export function confirmMissionPickup(
 
   const now = new Date().toISOString();
   const traceEvent: AgentTraceEvent = {
-    id: `evt_${Date.now()}_pkp`,
+    id: makeId("evt"),
     timestamp: now,
     type: "PICKUP_CONFIRMED",
     message: `Mission ${missionId} pickup confirmed for ${mission.mealQuantity} meals.`,
@@ -586,11 +721,16 @@ export function confirmMissionDelivery(
   });
 
   const traceEvent: AgentTraceEvent = {
-    id: `evt_${Date.now()}_deliv`,
+    id: makeId("evt"),
     timestamp: now,
     type: "DELIVERY_CONFIRMED",
     message: `Mission ${missionId} delivery confirmed! ${mission.mealQuantity} meals successfully rescued.`,
-    details: { missionId, listingId: mission.listingId, recipientId: mission.recipientId, mealsRescued: mission.mealQuantity },
+    details: {
+      missionId,
+      listingId: mission.listingId,
+      recipientId: mission.recipientId,
+      mealsRescued: mission.mealQuantity,
+    },
   };
 
   const updatedMissions = state.missions.map((m) =>

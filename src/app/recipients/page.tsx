@@ -92,8 +92,10 @@ export default function RecipientDirectoryPage() {
       {/* Filters Toolbar */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between p-3 rounded-xl bg-white border border-surface-border">
         <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-charcoal-subtle absolute left-3 top-2.5" />
+          <label htmlFor="recipient-search" className="sr-only">Search recipient organizations</label>
+          <Search className="w-4 h-4 text-charcoal-subtle absolute left-3 top-2.5" aria-hidden="true" />
           <input
+            id="recipient-search"
             type="text"
             placeholder="Search organizations, addresses..."
             value={searchQuery}
@@ -103,8 +105,11 @@ export default function RecipientDirectoryPage() {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <span className="text-xs text-charcoal-muted font-medium">Type:</span>
+          <label htmlFor="recipient-type-filter" className="text-xs text-charcoal-muted font-medium">
+            Type:
+          </label>
           <select
+            id="recipient-type-filter"
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
             className="px-2.5 py-1.5 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-1 focus:ring-forest-800 bg-white"
@@ -151,14 +156,16 @@ export default function RecipientDirectoryPage() {
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
                       setEditingRecipient(recipient);
                       setIsModalOpen(true);
                     }}
                     className="p-1 text-charcoal-subtle hover:text-charcoal hover:bg-surface-muted rounded-md transition-colors"
                     title="Edit"
+                    aria-label={`Edit ${recipient.name}`}
                   >
-                    <Edit2 className="w-3.5 h-3.5" />
+                    <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 </div>
 

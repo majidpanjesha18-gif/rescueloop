@@ -30,6 +30,7 @@ export default function SurplusInventoryPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingListing, setEditingListing] = useState<FoodListing | null>(null);
   const [deleteCandidateId, setDeleteCandidateId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const filteredListings = state.listings.filter((l) => {
     const matchesSearch =
@@ -43,17 +44,24 @@ export default function SurplusInventoryPage() {
   });
 
   const handleSaveListing = (data: ListingFormData) => {
+    setActionError(null);
     if (editingListing) {
       updateListing(editingListing.id, data);
       setEditingListing(null);
     } else {
-      addListing(data);
+      const res = addListing(data);
+      if (!res.success) {
+        setActionError(res.error || "Unable to add listing.");
+      }
     }
   };
 
   const handleConfirmDelete = () => {
     if (deleteCandidateId) {
-      deleteListing(deleteCandidateId);
+      const res = deleteListing(deleteCandidateId);
+      if (!res.success) {
+        setActionError(res.error || "Unable to delete listing.");
+      }
       setDeleteCandidateId(null);
     }
   };
@@ -118,11 +126,22 @@ export default function SurplusInventoryPage() {
         </div>
       </div>
 
+      {actionError && (
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" className="underline font-medium">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Filters & Search Toolbar */}
       <div className="flex flex-col sm:flex-row gap-3 items-center justify-between p-3 rounded-xl bg-white border border-surface-border">
         <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-charcoal-subtle absolute left-3 top-2.5" />
+          <label htmlFor="inventory-search" className="sr-only">Search inventory listings</label>
+          <Search className="w-4 h-4 text-charcoal-subtle absolute left-3 top-2.5" aria-hidden="true" />
           <input
+            id="inventory-search"
             type="text"
             placeholder="Search by title, category, donor..."
             value={searchQuery}
@@ -132,8 +151,11 @@ export default function SurplusInventoryPage() {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <span className="text-xs text-charcoal-muted font-medium">Status:</span>
+          <label htmlFor="inventory-status-filter" className="text-xs text-charcoal-muted font-medium">
+            Status:
+          </label>
           <select
+            id="inventory-status-filter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="px-2.5 py-1.5 text-xs border border-surface-border rounded-lg focus:outline-none focus:ring-1 focus:ring-forest-800 bg-white"
@@ -233,22 +255,26 @@ export default function SurplusInventoryPage() {
 
                       <td className="px-4 py-3 text-right space-x-1">
                         <button
+                          type="button"
                           onClick={() => {
                             setEditingListing(listing);
                             setIsModalOpen(true);
                           }}
                           className="p-1.5 text-charcoal-muted hover:text-forest-800 hover:bg-forest-50 rounded-md transition-colors"
                           title="Edit Listing"
+                          aria-label={`Edit ${listing.title}`}
                         >
-                          <Edit2 className="w-3.5 h-3.5" />
+                          <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => setDeleteCandidateId(listing.id)}
                           className="p-1.5 text-charcoal-muted hover:text-rose-600 hover:bg-rose-50 rounded-md transition-colors"
                           title="Delete Listing"
+                          aria-label={`Delete ${listing.title}`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </td>
                     </tr>

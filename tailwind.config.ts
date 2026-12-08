@@ -44,11 +44,11 @@ const config: Config = {
         charcoal: {
           DEFAULT: "#18211C",
           muted: "#4A5568",
-          subtle: "#718096",
+          subtle: "#526071",
         },
         lime: {
           accent: "#84CC16",
-          dark: "#65A30D",
+          dark: "#4D7C0F",
           light: "#BEF264",
         }
       },
