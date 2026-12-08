@@ -54,10 +54,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Menu className="w-5 h-5" />
             </button>
           )}
-          <span className="text-[11px] sm:text-xs font-semibold px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 rounded-md truncate">
+          <span className="text-[11px] sm:text-xs font-semibold px-2.5 py-1 bg-amber-50 text-amber-900 border border-amber-200 rounded-md whitespace-nowrap shrink-0">
             Interactive Demo Mode
           </span>
-          <span className="text-xs text-charcoal-muted hidden lg:inline">
+          <span className="text-xs text-charcoal-muted hidden xl:inline truncate">
             Local simulated state • Safe client-side persistence
           </span>
         </div>

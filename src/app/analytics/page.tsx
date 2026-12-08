@@ -29,12 +29,20 @@ import { computeAnalytics } from "@/lib/analytics/calculator";
 import { Badge } from "@/components/ui/Badge";
 
 export default function AnalyticsPage() {
-  const { state } = useApp();
+  const { state, isInitialized } = useApp();
   const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  if (!isInitialized) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh]">
+        <div className="w-8 h-8 border-2 border-forest-800 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   const metrics = computeAnalytics(state);
 

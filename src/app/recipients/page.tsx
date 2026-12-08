@@ -24,6 +24,7 @@ import { RecipientModal } from "@/components/recipients/RecipientModal";
 export default function RecipientDirectoryPage() {
   const {
     state,
+    isInitialized,
     addRecipient,
     updateRecipient,
     toggleRecipientVerification,
@@ -34,6 +35,14 @@ export default function RecipientDirectoryPage() {
   const [filterType, setFilterType] = useState<string>("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingRecipient, setEditingRecipient] = useState<Recipient | null>(null);
+
+  if (!isInitialized) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh]">
+        <div className="w-8 h-8 border-2 border-forest-800 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   const filteredRecipients = state.recipients.filter((r) => {
     const matchesSearch =

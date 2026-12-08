@@ -25,6 +25,7 @@ import { SimulateRejectionModal } from "@/components/agent/SimulateRejectionModa
 export default function AgentControlCenterPage() {
   const {
     state,
+    isInitialized,
     triggerAgentRun,
     approvePlan,
     rejectPlan,
@@ -47,6 +48,14 @@ export default function AgentControlCenterPage() {
     type: "success" | "warning" | "info" | "error";
     text: string;
   } | null>(null);
+
+  if (!isInitialized) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh]">
+        <div className="w-8 h-8 border-2 border-forest-800 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   const pendingPlans = state.proposedPlans.filter((p) => p.status === "pending_approval");
 

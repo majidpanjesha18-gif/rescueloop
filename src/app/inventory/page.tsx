@@ -24,13 +24,21 @@ import { Modal } from "@/components/ui/Modal";
 import { ListingModal } from "@/components/inventory/ListingModal";
 
 export default function SurplusInventoryPage() {
-  const { state, addListing, updateListing, deleteListing } = useApp();
+  const { state, isInitialized, addListing, updateListing, deleteListing } = useApp();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingListing, setEditingListing] = useState<FoodListing | null>(null);
   const [deleteCandidateId, setDeleteCandidateId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  if (!isInitialized) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh]">
+        <div className="w-8 h-8 border-2 border-forest-800 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   const filteredListings = state.listings.filter((l) => {
     const matchesSearch =

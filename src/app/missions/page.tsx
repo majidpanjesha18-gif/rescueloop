@@ -24,6 +24,7 @@ import { SimulateRejectionModal } from "@/components/agent/SimulateRejectionModa
 export default function RescueMissionsPage() {
   const {
     state,
+    isInitialized,
     confirmPickup,
     confirmDelivery,
     simulateRecipientRejection,
@@ -34,6 +35,14 @@ export default function RescueMissionsPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [recoveryBanner, setRecoveryBanner] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("all");
+
+  if (!isInitialized) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh]">
+        <div className="w-8 h-8 border-2 border-forest-800 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   const filteredMissions = state.missions.filter((m) => {
     if (filterStatus === "all") return true;
